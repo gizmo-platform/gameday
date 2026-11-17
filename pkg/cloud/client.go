@@ -8,6 +8,7 @@ package cloud
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -61,6 +62,10 @@ type Client struct {
 	base string
 	http *http.Client
 	auth Authenticator
+
+	// compress selects whether request bodies are gzip-compressed,
+	// see WithRequestCompression.
+	compress bool
 }
 
 // Option configures a Client.
@@ -100,6 +105,19 @@ func WithBearerToken(token string) Option {
 	return WithAuthenticator(BearerAuth{Token: token})
 }
 
+// WithRequestCompression controls whether request bodies are sent
+// gzip-compressed with a Content-Encoding: gzip header. Compression
+// is on by default: the payloads a Gameday site pushes (schedules and
+// scorecards) are highly repetitive JSON and shrink by an order of
+// magnitude. Gameday cloud endpoints accept compressed and
+// uncompressed bodies alike, so this only needs turning off when the
+// client talks to something that mangles Content-Encoding.
+func WithRequestCompression(enabled bool) Option {
+	return func(c *Client) {
+		c.compress = enabled
+	}
+}
+
 // New creates a Client for the cloud instance named by the
 // GAMEDAY_CLOUD environment variable, or DefaultBaseURL when unset.
 // When GAMEDAY_CLOUD_TOKEN is set and no authenticator option is
@@ -112,8 +130,9 @@ func New(opts ...Option) *Client {
 		base = DefaultBaseURL
 	}
 	c := &Client{
-		base: strings.TrimRight(base, "/"),
-		http: &http.Client{Timeout: defaultTimeout},
+		base:     strings.TrimRight(base, "/"),
+		http:     &http.Client{Timeout: defaultTimeout},
+		compress: true,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -168,9 +187,10 @@ func (c *Client) DoBytes(ctx context.Context, method, path string, query url.Val
 // DoJSON issues a request against the cloud instance with a JSON
 // request body and, when out is non-nil, decodes the JSON response
 // body into it. A nil body sends no request body and no
-// Content-Type header, matching Do. Non-2xx statuses return a
-// *Error; transport and context failures return the underlying error
-// unchanged.
+// Content-Type header, matching Do; a non-nil body is compressed
+// unless compression was turned off with WithRequestCompression.
+// Non-2xx statuses return a *Error; transport and context failures
+// return the underlying error unchanged.
 func (c *Client) DoJSON(ctx context.Context, method, path string, query url.Values, body any, out any) error {
 	resp, err := c.doWithBody(ctx, method, path, query, body)
 	if err != nil {
@@ -193,7 +213,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 
 // doWithBody builds, authorizes, and executes a request, returning
 // the open response for 2xx statuses. When body is non-nil it is
-// marshaled to JSON and sent with a Content-Type header. The caller
+// marshaled to JSON and sent with a Content-Type header; unless
+// request compression was turned off the marshaled JSON is sent
+// gzip-compressed with a Content-Encoding: gzip header. The caller
 // owns resp.Body.
 func (c *Client) doWithBody(ctx context.Context, method, path string, query url.Values, body any) (*http.Response, error) {
 	u := c.base + path
@@ -202,10 +224,18 @@ func (c *Client) doWithBody(ctx context.Context, method, path string, query url.
 	}
 
 	var reader io.Reader
+	compressed := false
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
+		}
+		if c.compress {
+			b, err = gzipBytes(b)
+			if err != nil {
+				return nil, err
+			}
+			compressed = true
 		}
 		reader = bytes.NewReader(b)
 	}
@@ -217,6 +247,9 @@ func (c *Client) doWithBody(ctx context.Context, method, path string, query url.
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+		if compressed {
+			req.Header.Set("Content-Encoding", "gzip")
+		}
 	}
 
 	if c.auth != nil {
@@ -235,4 +268,19 @@ func (c *Client) doWithBody(ctx context.Context, method, path string, query url.
 		return nil, NewErrorFromBody(resp)
 	}
 	return resp, nil
+}
+
+// gzipBytes compresses data with the gzip codec. It is used for
+// request bodies, which the cloud endpoints decompress when the
+// request carries Content-Encoding: gzip.
+func gzipBytes(data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(data); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

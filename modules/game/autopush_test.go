@@ -35,7 +35,7 @@ func (p *pushRecorder) server(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body []cloud.ContestPlacement
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if err := json.Unmarshal(decodedPushBody(t, r), &body); err != nil {
 			t.Errorf("decode push body: %v", err)
 		}
 		p.mu.Lock()

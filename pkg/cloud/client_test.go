@@ -1,14 +1,48 @@
 package cloud
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+// readBody reads a request body as sent by the client, decompressing
+// it when the request carries Content-Encoding: gzip.
+func readBody(t *testing.T, r *http.Request) []byte {
+	t.Helper()
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Fatalf("read request body: %v", err)
+	}
+	if !strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		return raw
+	}
+	return mustGunzip(t, raw)
+}
+
+// mustGunzip decompresses a gzip stream.
+func mustGunzip(t *testing.T, data []byte) []byte {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("gzip stream unreadable: %v", err)
+	}
+	defer zr.Close()
+	plain, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("decompress stream: %v", err)
+	}
+	return plain
+}
 
 func TestDoDecodesJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -347,7 +381,7 @@ func TestDoJSONRoundTrip(t *testing.T) {
 		gotPath = r.URL.Path
 		gotMethod = r.Method
 		gotContentType = r.Header.Get("Content-Type")
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+		if err := json.Unmarshal(readBody(t, r), &gotBody); err != nil {
 			t.Errorf("decode request body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -417,7 +451,7 @@ func TestPushContestDataRoundTrip(t *testing.T) {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
 		var placements []ContestPlacement
-		if err := json.NewDecoder(r.Body).Decode(&placements); err != nil {
+		if err := json.Unmarshal(readBody(t, r), &placements); err != nil {
 			t.Errorf("decode request body: %v", err)
 		}
 		if len(placements) != 1 || placements[0].TeamName != "Team 1" {
@@ -433,6 +467,101 @@ func TestPushContestDataRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PushContestData: %v", err)
 	}
+}
+
+// TestDoJSONSendsGzipBody verifies that a request body is sent
+// gzip-compressed with a Content-Encoding: gzip header, that the
+// compressed stream decompresses back to the marshaled JSON, and that
+// compression actually shrinks the repetitive payload a push carries.
+func TestDoJSONSendsGzipBody(t *testing.T) {
+	var gotEncoding, gotContentType string
+	var raw, plain []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotEncoding = r.Header.Get("Content-Encoding")
+		gotContentType = r.Header.Get("Content-Type")
+		var err error
+		raw, err = io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+
+	body := make([]ContestPlacement, 0, 200)
+	for i := 0; i < 200; i++ {
+		body = append(body, ContestPlacement{
+			Round: i/4 + 1, Match: i + 1, PhaseID: 1,
+			TeamID: uint(i%20) + 1, TeamName: fmt.Sprintf("Team %d", i%20+1),
+			FieldID: 1, FieldName: "Field 1", PositionID: 1,
+			State: 4, Score: i,
+			Values: []ContestScorecardValue{{Element: "widgets_fabricated", Value: i % 7}},
+		})
+	}
+
+	c := New(WithBaseURL(server.URL))
+	if err := c.DoJSON(context.Background(), http.MethodPost, "/x", nil, body, nil); err != nil {
+		t.Fatalf("DoJSON: %v", err)
+	}
+
+	if gotEncoding != "gzip" {
+		t.Errorf("Content-Encoding = %q, want gzip", gotEncoding)
+	}
+	if gotContentType != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", gotContentType)
+	}
+	if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
+		t.Fatalf("request body is not a gzip stream: %q", firstBytes(raw))
+	}
+	plain = mustGunzip(t, raw)
+	var got []ContestPlacement
+	if err := json.Unmarshal(plain, &got); err != nil {
+		t.Fatalf("decompressed body is not the pushed JSON: %v", err)
+	}
+	if len(got) != len(body) || got[199].TeamName != body[199].TeamName {
+		t.Errorf("decompressed payload = %d placements, want %d", len(got), len(body))
+	}
+	if len(raw) >= len(plain) {
+		t.Errorf("compressed body = %d bytes, uncompressed = %d, want smaller", len(raw), len(plain))
+	}
+}
+
+// TestWithRequestCompressionDisabled verifies that turning compression
+// off sends the plain JSON body with no Content-Encoding header.
+func TestWithRequestCompressionDisabled(t *testing.T) {
+	var gotEncoding string
+	var gotBody []ContestPlacement
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotEncoding = r.Header.Get("Content-Encoding")
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+
+	c := New(WithBaseURL(server.URL), WithRequestCompression(false))
+	err := c.PushContestData(context.Background(), 7, []ContestPlacement{{TeamName: "Team 1", Score: 42}})
+	if err != nil {
+		t.Fatalf("PushContestData: %v", err)
+	}
+	if gotEncoding != "" {
+		t.Errorf("Content-Encoding = %q, want empty", gotEncoding)
+	}
+	if len(gotBody) != 1 || gotBody[0].TeamName != "Team 1" || gotBody[0].Score != 42 {
+		t.Errorf("placements = %+v, want one Team 1 with score 42", gotBody)
+	}
+}
+
+// firstBytes renders up to eight bytes of a payload for an error
+// message.
+func firstBytes(b []byte) string {
+	if len(b) > 8 {
+		b = b[:8]
+	}
+	return fmt.Sprintf("% x", b)
 }
 
 func TestGetContestsRoundTrip(t *testing.T) {

@@ -1,8 +1,11 @@
 package game
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,11 +24,28 @@ import (
 type capturedPush struct {
 	requests   int
 	path       string
+	encoding   string
 	placements []cloud.ContestPlacement
 }
 
+// mustGzip compresses a payload the way the cloud client compresses a
+// push body.
+func mustGzip(t *testing.T, plain string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write([]byte(plain)); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	return buf.String()
+}
+
 // fakeCloudPushServer serves the contest scores endpoint and records
-// the path and decoded payload of every request it receives.
+// the path, content encoding, and decoded payload of every request it
+// receives.
 func fakeCloudPushServer(t *testing.T, out *capturedPush) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,12 +56,39 @@ func fakeCloudPushServer(t *testing.T, out *capturedPush) *httptest.Server {
 			return
 		}
 		out.path = r.URL.Path
-		if err := json.NewDecoder(r.Body).Decode(&out.placements); err != nil {
+		out.encoding = r.Header.Get("Content-Encoding")
+		if err := json.Unmarshal(decodedPushBody(t, r), &out.placements); err != nil {
 			t.Errorf("decode push body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"stored": len(out.placements)})
 	}))
+}
+
+// decodedPushBody reads a push request body as received, decompressing
+// it when the sender used Content-Encoding: gzip.
+func decodedPushBody(t *testing.T, r *http.Request) []byte {
+	t.Helper()
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Errorf("read push body: %v", err)
+		return nil
+	}
+	if !strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		return raw
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Errorf("gzip push body unreadable: %v", err)
+		return raw
+	}
+	defer zr.Close()
+	plain, err := io.ReadAll(zr)
+	if err != nil {
+		t.Errorf("decompress push body: %v", err)
+		return raw
+	}
+	return plain
 }
 
 // seedContestData seeds a single contest with one completed placement,
@@ -132,6 +179,9 @@ func TestPushContestDataEndToEnd(t *testing.T) {
 	if captured.path != "/ui/mod/game/cloud/contests/7/scores" {
 		t.Errorf("push path = %q, want /ui/mod/game/cloud/contests/7/scores", captured.path)
 	}
+	if captured.encoding != "gzip" {
+		t.Errorf("push Content-Encoding = %q, want gzip", captured.encoding)
+	}
 	if len(captured.placements) != 1 {
 		t.Fatalf("push payload = %d placements, want 1", len(captured.placements))
 	}
@@ -190,6 +240,105 @@ func TestCloudContestScoresDataStores(t *testing.T) {
 	}
 	if val.Element != "widgets_fabricated" || val.Value != 5 {
 		t.Errorf("stored value = %+v", val)
+	}
+}
+
+// TestCloudContestScoresDataContentEncodings verifies that the upload
+// endpoint accepts both a gzip-compressed body (what the pkg/cloud
+// client sends) and a plain one, and refuses a body whose content
+// coding it cannot read without storing anything.
+func TestCloudContestScoresDataContentEncodings(t *testing.T) {
+	const plain = `[{"round":1,"match":1,"phase_id":1,"team_id":1,"team_name":"Team 1","field_id":1,"position_id":1,"state":4,"score":42,"values":[{"element":"widgets_fabricated","value":5}]}]`
+
+	tt := []struct {
+		name       string
+		encoding   string
+		body       func(t *testing.T) string
+		wantStatus int
+		wantStored int64
+	}{
+		{
+			name:       "plain body",
+			body:       func(*testing.T) string { return plain },
+			wantStatus: http.StatusOK,
+			wantStored: 1,
+		},
+		{
+			name:       "identity body",
+			encoding:   "identity",
+			body:       func(*testing.T) string { return plain },
+			wantStatus: http.StatusOK,
+			wantStored: 1,
+		},
+		{
+			name:       "gzip body",
+			encoding:   "gzip",
+			body:       func(t *testing.T) string { return mustGzip(t, plain) },
+			wantStatus: http.StatusOK,
+			wantStored: 1,
+		},
+		{
+			name:       "unsupported encoding",
+			encoding:   "deflate",
+			body:       func(*testing.T) string { return plain },
+			wantStatus: http.StatusUnsupportedMediaType,
+		},
+		{
+			name:       "gzip header on a plain body",
+			encoding:   "gzip",
+			body:       func(*testing.T) string { return plain },
+			wantStatus: http.StatusUnsupportedMediaType,
+		},
+		{
+			name:       "truncated gzip stream",
+			encoding:   "gzip",
+			body:       func(t *testing.T) string { return mustGzip(t, plain)[:12] },
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range tt {
+		t.Run(tc.name, func(t *testing.T) {
+			m, d := newTestModule(t)
+			cm := newCloudTestModule(t, d, m.ws, modules.ModuleDeps{"team": m.tm.(modules.Web)})
+
+			headers := []string{"Accept", "application/json"}
+			if tc.encoding != "" {
+				headers = append(headers, "Content-Encoding", tc.encoding)
+			}
+			code, resp, hdr := routerReq(t, cm, syncContext(), http.MethodPost,
+				"/ui/mod/game/cloud/contests/7/scores", tc.body(t), headers...)
+
+			if code != tc.wantStatus {
+				t.Fatalf("store = %d, want %d: %s", code, tc.wantStatus, resp)
+			}
+			if got := countGameRows(t, d, &CloudMatchPlacement{}); got != tc.wantStored {
+				t.Errorf("stored placements = %d, want %d", got, tc.wantStored)
+			}
+			if got := countGameRows(t, d, &CloudScorecardValue{}); got != tc.wantStored {
+				t.Errorf("stored scorecard values = %d, want %d", got, tc.wantStored)
+			}
+			if tc.wantStatus == http.StatusOK {
+				if !strings.Contains(resp, `"stored":1`) {
+					t.Errorf("response = %q, want stored:1", resp)
+				}
+				return
+			}
+			// Failure bodies are JSON so the pushing client can
+			// surface the reason instead of the raw body.
+			if ct := hdr.Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+			var parsed struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(resp), &parsed); err != nil {
+				t.Fatalf("error body is not JSON: %v: %s", err, resp)
+			}
+			if parsed.Error == "" {
+				t.Errorf("error body = %q, want a message", resp)
+			}
+		})
 	}
 }
 

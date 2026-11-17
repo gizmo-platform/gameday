@@ -18,6 +18,7 @@ import (
 
 	"github.com/gizmo-platform/gameday/pkg/cloud"
 	"github.com/gizmo-platform/gameday/pkg/db"
+	"github.com/gizmo-platform/gameday/pkg/web"
 )
 
 // placementKey is the natural key of a cloud placement: the contest
@@ -52,7 +53,10 @@ func (m *Module) contestFrozen(ctx context.Context, contestID uint) bool {
 
 // cloudContestScoresData is the public endpoint that stores a site's
 // schedule and scorecard data for one contest. The contest ID in the
-// URL is authoritative; the body is a bare array of placement rows.
+// URL is authoritative; the body is a bare array of placement rows,
+// which may arrive gzip-compressed (Content-Encoding: gzip, what the
+// pkg/cloud client sends) or plain. A body in a content coding the
+// cloud cannot read is refused with 415.
 // Storing is an upsert on the placement's natural key in a
 // transaction, so a re-push updates matching placements in place
 // (keeping their IDs stable) and removes placements that are no
@@ -78,8 +82,18 @@ func (m *Module) cloudContestScoresData(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	body, err := web.RequestBody(r)
+	if err != nil {
+		slog.Error("Error reading contest scores payload", "error", err, "contest_id", contestID)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	defer body.Close()
+
 	var placements []cloud.ContestPlacement
-	if err := json.NewDecoder(r.Body).Decode(&placements); err != nil {
+	if err := json.NewDecoder(body).Decode(&placements); err != nil {
 		slog.Error("Error decoding contest scores payload", "error", err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -100,7 +114,7 @@ func (m *Module) cloudContestScoresData(w http.ResponseWriter, r *http.Request) 
 		}] = p
 	}
 
-	err := m.db.Transaction(func(tx *gorm.DB) error {
+	if err := m.db.Transaction(func(tx *gorm.DB) error {
 		// Prune placements for this contest that are no longer in
 		// the schedule, along with their scorecard values.
 		old, err := gorm.G[CloudMatchPlacement](tx).
@@ -193,8 +207,7 @@ func (m *Module) cloudContestScoresData(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		slog.Error("Error storing contest scores", "error", err, "contest_id", contestID)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)

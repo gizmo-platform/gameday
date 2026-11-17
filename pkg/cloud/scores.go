@@ -45,7 +45,9 @@ type ContestPlacement struct {
 
 // PushContestData sends a site's schedule and scorecard data for one
 // contest to the cloud instance, which replaces the stored data for
-// that contest.
+// that contest. The JSON body is gzip-compressed (see
+// WithRequestCompression); the cloud endpoint accepts compressed and
+// uncompressed payloads alike.
 func (c *Client) PushContestData(ctx context.Context, contestID uint, placements []ContestPlacement) error {
 	return c.DoJSON(ctx, http.MethodPost, contestScoresPath(contestID), nil, placements, nil)
 }
