@@ -53,8 +53,21 @@ func (m *Module) uiViewPlates(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 
+	active, err := m.matchPlateCurrent(r.Context())
+	if err != nil {
+		slog.Error("Error resolving match plate", "error", err)
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
+	}
+	matchCurrent := 0
+	if active != nil {
+		matchCurrent = active.Match
+	}
+
 	m.ws.DoTemplate(w, r, "views/game/plates.p2", pongo2.Context{
 		"fields":         rows,
 		"fieldPlateBase": path.Join(m.basePath, "plates", "field"),
+		"matchCurrent":   matchCurrent,
+		"matchPlateURL":  path.Join(m.basePath, "plates", "match"),
 	})
 }

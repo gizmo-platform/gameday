@@ -335,6 +335,8 @@ func TestPlatesIndexPage(t *testing.T) {
 		t.Fatalf("plates index = %d, want 200: %s", code, body)
 	}
 	for _, want := range []string{
+		"Match Plates",
+		"/ui/mod/game/plates/match",
 		"Field Plates",
 		"Arena",
 		"Quiet Field",

@@ -12,6 +12,34 @@
       themselves as matches advance and need no operator interaction.
     </p>
 
+    <h3 class="title is-5 mt-5">Match Plates</h3>
+    <p>
+      A full-screen match number for the active phase, dead-center, with
+      the phase name beneath it. Pure black when the active phase has no
+      remaining match.
+    </p>
+
+    <table class="table">
+      <tr>
+        <th>Scope</th>
+        <th>Current Match</th>
+        <th>Actions</th>
+      </tr>
+      <tr>
+        <td>Active phase, all fields</td>
+        <td>
+          {% if matchCurrent %}
+            {{ matchCurrent }}
+          {% else %}
+            &mdash;
+          {% endif %}
+        </td>
+        <td>
+          <a class="button" href="{{ matchPlateURL }}" target="_blank">Open</a>
+        </td>
+      </tr>
+    </table>
+
     <h3 class="title is-5 mt-5">Field Plates</h3>
     <p>
       One lower-third per field, showing the teams of the field's current

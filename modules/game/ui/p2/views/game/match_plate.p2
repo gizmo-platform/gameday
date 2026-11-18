@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match Plate</title>
+<style>
+  html, body {
+    background: #000;
+    color: #fff;
+    margin: 0;
+    height: 100%;
+    font-family: sans-serif;
+  }
+  .match-plate {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .match-number {
+    font-size: 44vh;
+    font-weight: 800;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .match-phase {
+    font-size: 7.75vh;
+    font-weight: 600;
+    margin-top: 2vh;
+    white-space: nowrap;
+    max-width: 90vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
+</head>
+<body>
+{% if plate.Match %}
+<div class="match-plate" id="match-plate">
+  <div class="match-number">{{ plate.Match }}</div>
+  <div class="match-phase">{{ plate.Phase }}</div>
+</div>
+{% endif %}
+<script>
+(function () {
+  "use strict";
+  var POLL_MS = 5000;
+  var dataURL = window.location.pathname.replace(/\/$/, "") + "/data";
+
+  function el(className) {
+    var d = document.createElement("div");
+    d.className = className;
+    return d;
+  }
+
+  function render(plate) {
+    var root = document.getElementById("match-plate");
+    if (!plate.current) {
+      if (root) {
+        root.remove();
+      }
+      return;
+    }
+    if (!root) {
+      root = el("match-plate");
+      root.id = "match-plate";
+      root.appendChild(el("match-number"));
+      root.appendChild(el("match-phase"));
+      document.body.appendChild(root);
+    }
+    root.querySelector(".match-number").textContent = String(plate.match);
+    root.querySelector(".match-phase").textContent = plate.phase || "";
+  }
+
+  function poll() {
+    fetch(dataURL, { cache: "no-store" })
+      .then(function (resp) {
+        if (!resp.ok) {
+          return null;
+        }
+        return resp.json();
+      })
+      .then(function (plate) {
+        if (plate) {
+          render(plate);
+        }
+      })
+      .catch(function () { })
+      .then(function () {
+        setTimeout(poll, POLL_MS);
+      });
+  }
+
+  setTimeout(poll, POLL_MS);
+})();
+</script>
+</body>
+</html>
