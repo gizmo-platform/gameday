@@ -533,6 +533,16 @@ func New(scope string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Modu
 				r.Get("/data", m.uiViewScoreboardData)
 			})
 			r.Get("/clock", m.uiViewClockDisplay)
+			// Plates are video-composite graphics: the index is
+			// menu-linked, the plates themselves are not. Later
+			// plate kinds get sibling groups under /plates.
+			r.Route("/plates", func(r chi.Router) {
+				r.Get("/", m.uiViewPlates)
+				r.Route("/field", func(r chi.Router) {
+					r.Get("/{id}", m.uiViewFieldPlate)
+					r.Get("/{id}/data", m.uiViewFieldPlateData)
+				})
+			})
 		} else {
 			// The cloud setup endpoint is public on purpose: the game file
 			// is game design, not sensitive data, and is pulled by other
@@ -763,6 +773,10 @@ func (m *Module) NavList(prefix string) []web.NavElement {
 				Text:   "Clock Display",
 				Target: path.Join(prefix, "/clock"),
 				Blank:  true,
+			},
+			web.NavChild{
+				Text:   "Plates",
+				Target: path.Join(prefix, "/plates"),
 			},
 		)
 	}

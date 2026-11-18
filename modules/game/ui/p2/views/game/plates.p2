@@ -1,0 +1,49 @@
+{% extends "../../base.p2" %}
+
+{% block title %}Plates{% endblock %}
+
+{% block content %}
+  <div class="box">
+    <h2 class="title is-4">Plates</h2>
+    <p>
+      Plates are full-screen graphics for video production. Open one as a
+      browser source in your compositor; the page is pure black except for
+      the graphic, so a luma key knocks out the background. Plates update
+      themselves as matches advance and need no operator interaction.
+    </p>
+
+    <h3 class="title is-5 mt-5">Field Plates</h3>
+    <p>
+      One lower-third per field, showing the teams of the field's current
+      match on each position's alternate color. A field with no remaining
+      match shows nothing.
+    </p>
+
+    <table class="table">
+      <tr>
+        <th>Field</th>
+        <th>Current Match</th>
+        <th>Actions</th>
+      </tr>
+      {% for row in fields %}
+        <tr>
+          <td>{{ row.Name }}</td>
+          <td>
+            {% if row.Current %}
+              {{ row.Current }}
+            {% else %}
+              &mdash;
+            {% endif %}
+          </td>
+          <td>
+            <a class="button" href="{{ fieldPlateBase }}/{{ row.ID }}" target="_blank">Open</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="3">There are no fields.</td>
+        </tr>
+      {% endfor %}
+    </table>
+  </div>
+{% endblock %}
