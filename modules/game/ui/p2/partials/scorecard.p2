@@ -15,6 +15,10 @@
 </div>
 {% endif %}
 
+{% if phase_frozen %}
+<div class="notification is-warning noprint">This phase is frozen: it is final and its scorecards can no longer be changed.</div>
+{% endif %}
+
 <div>
   <form id="scorecard" method="POST">
     {% for element in Elements %}

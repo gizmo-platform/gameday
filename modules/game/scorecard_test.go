@@ -1,14 +1,18 @@
 package game
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gizmo-platform/gameday/pkg/db"
+	"github.com/gizmo-platform/gameday/pkg/web"
 )
 
 // seedScorecardPlacement creates a match placement in the given state
@@ -313,6 +317,210 @@ func TestBandScorecardRows(t *testing.T) {
 	t.Run("empty list", func(t *testing.T) {
 		bandScorecardRows(nil)
 	})
+}
+
+// refereeContext builds a request context carrying a profile with the
+// GAME:REFEREE grant, the permission that normally makes a scorecard
+// editable.
+func refereeContext() context.Context {
+	prof := web.Profile{
+		Username:    "referee",
+		Permissions: []web.Permission{{Module: ModuleName, Grant: PermissionReferee}},
+	}
+	return context.WithValue(context.Background(), web.ProfileKey{}, prof)
+}
+
+// seedFreezableScorecard seeds a phase in the given frozen state with a
+// contest selection, one in-flight placement, the scorecard widget rows
+// the scorecard page renders, and an already-recorded score of 42 with a
+// widgets_fabricated value of 3.  The stored score is what a refused
+// edit must leave untouched; the contest selection is what makes an
+// accepted edit push to the cloud.
+func seedFreezableScorecard(t *testing.T, m *Module, frozen bool) MatchPlacement {
+	t.Helper()
+	d := m.db
+
+	teams := seedTeams(t, d, 1)
+	seedContest(t, d, 7)
+
+	phase := GamePhase{Name: "seeding", Frozen: frozen}
+	if err := d.Create(&phase).Error; err != nil {
+		t.Fatalf("create phase: %v", err)
+	}
+	field := Field{Name: "Frozen Test Field"}
+	if err := d.Create(&field).Error; err != nil {
+		t.Fatalf("create field: %v", err)
+	}
+	position := seedFieldPosition(t, d, "Test")
+
+	mp := MatchPlacement{
+		Round:      1,
+		Match:      1,
+		PhaseID:    phase.ID,
+		TeamID:     teams[0].ID,
+		FieldID:    field.ID,
+		PositionID: position.ID,
+		State:      MatchStateScorable,
+		ContestID:  7,
+	}
+	if err := d.Create(&mp).Error; err != nil {
+		t.Fatalf("create placement: %v", err)
+	}
+
+	seedScorecardElement(t, d.DB)
+	sce := ScorecardElement{Element: "widgets_fabricated", Type: "count", Expr: "int(widgets_fabricated * 1)"}
+	if err := d.Create(&sce).Error; err != nil {
+		t.Fatalf("create scorecard element: %v", err)
+	}
+	seedScorecardScore(t, d, mp, 42)
+	scv := ScorecardValue{MatchPlacementID: mp.ID, Element: "widgets_fabricated", Value: 3}
+	if err := d.Create(&scv).Error; err != nil {
+		t.Fatalf("create scorecard value: %v", err)
+	}
+
+	var stored MatchPlacement
+	if err := d.First(&stored, mp.ID).Error; err != nil {
+		t.Fatalf("reload placement: %v", err)
+	}
+	return stored
+}
+
+// scorecardPagePath builds the scorecard URL for a placement.
+func scorecardPagePath(mp MatchPlacement) string {
+	return fmt.Sprintf("/ui/mod/game/scorecard/%d/%d/%d/%d",
+		mp.PhaseID, mp.Match, mp.FieldID, mp.PositionID)
+}
+
+// TestScorecardSubmitFrozenPhaseRefused verifies that a frozen phase
+// accepts no scorecard edits: the submit is refused with 409 and the
+// phase named, the stored score, scorecard value, and match state all
+// survive untouched, and nothing is pushed to the cloud.
+func TestScorecardSubmitFrozenPhaseRefused(t *testing.T) {
+	rec := &pushRecorder{}
+	t.Setenv("GAMEDAY_CLOUD", rec.server(t).URL)
+	m, d := newTestModule(t)
+	mp := seedFreezableScorecard(t, m, true)
+
+	w := submitScorecardForm(t, m, mp, url.Values{"widgets_fabricated": {"9"}})
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("submit = %d, want 409:\n%s", w.Code, w.Body.String())
+	}
+	if body := w.Body.String(); !strings.Contains(body, "seeding is frozen") {
+		t.Errorf("refusal does not name the frozen phase:\n%s", body)
+	}
+
+	var score MatchScore
+	if err := d.First(&score, mp.ID).Error; err != nil {
+		t.Fatalf("reload score: %v", err)
+	}
+	if score.Score != 42 {
+		t.Errorf("score = %d, want the stored 42 to survive", score.Score)
+	}
+
+	var values []ScorecardValue
+	if err := d.Find(&values).Error; err != nil {
+		t.Fatalf("reload values: %v", err)
+	}
+	if len(values) != 1 || values[0].Value != 3 {
+		t.Errorf("values = %+v, want only the stored value of 3", values)
+	}
+
+	var got MatchPlacement
+	if err := d.First(&got, mp.ID).Error; err != nil {
+		t.Fatalf("reload placement: %v", err)
+	}
+	if got.State != MatchStateScorable {
+		t.Errorf("state = %v, want the stored %v to survive", got.State, MatchStateScorable)
+	}
+
+	m.autoPush.wg.Wait()
+	if rec.count() != 0 {
+		t.Errorf("pushes = %d, want none for a refused edit", rec.count())
+	}
+}
+
+// TestScorecardSubmitOpenPhaseAccepted is the control for the frozen
+// guard: a phase that is not frozen still accepts the edit, stores the
+// new score, and pushes.
+func TestScorecardSubmitOpenPhaseAccepted(t *testing.T) {
+	rec := &pushRecorder{}
+	t.Setenv("GAMEDAY_CLOUD", rec.server(t).URL)
+	m, d := newTestModule(t)
+	mp := seedFreezableScorecard(t, m, false)
+
+	w := submitScorecardForm(t, m, mp, url.Values{"widgets_fabricated": {"9"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("submit = %d, want 303:\n%s", w.Code, w.Body.String())
+	}
+	m.autoPush.wg.Wait()
+
+	var score MatchScore
+	if err := d.First(&score, mp.ID).Error; err != nil {
+		t.Fatalf("reload score: %v", err)
+	}
+	if score.Score != 9 {
+		t.Errorf("score = %d, want the submitted 9", score.Score)
+	}
+	if rec.count() == 0 {
+		t.Error("no push for an accepted edit")
+	}
+}
+
+// TestScorecardPageFrozenPhaseReadOnly verifies the scorecard page tells
+// the same story as the submit guard: a frozen phase renders the notice
+// with every widget disabled and no Submit button, even for a referee,
+// while an open phase renders an editable form.
+func TestScorecardPageFrozenPhaseReadOnly(t *testing.T) {
+	t.Run("frozen", func(t *testing.T) {
+		m, _ := newTestModule(t)
+		mp := seedFreezableScorecard(t, m, true)
+
+		code, body, _ := routerReq(t, m, refereeContext(), http.MethodGet, scorecardPagePath(mp), "")
+		if code != http.StatusOK {
+			t.Fatalf("page = %d, want 200:\n%s", code, body)
+		}
+		if !strings.Contains(body, "This phase is frozen") {
+			t.Errorf("frozen notice missing:\n%s", body)
+		}
+		if strings.Contains(body, `type="submit"`) {
+			t.Errorf("frozen scorecard still offers a Submit button:\n%s", body)
+		}
+		// Each count widget emits three disabled controls (minus button,
+		// input, plus button); the two seeded states give six.
+		if n := countDisabledAttrs(body); n < 3 {
+			t.Errorf("disabled control count = %d, want at least 3:\n%s", n, body)
+		}
+	})
+
+	t.Run("open", func(t *testing.T) {
+		m, _ := newTestModule(t)
+		mp := seedFreezableScorecard(t, m, false)
+
+		code, body, _ := routerReq(t, m, refereeContext(), http.MethodGet, scorecardPagePath(mp), "")
+		if code != http.StatusOK {
+			t.Fatalf("page = %d, want 200:\n%s", code, body)
+		}
+		if strings.Contains(body, "This phase is frozen") {
+			t.Errorf("frozen notice rendered for an open phase:\n%s", body)
+		}
+		if !strings.Contains(body, `type="submit"`) {
+			t.Errorf("open scorecard offers no Submit button:\n%s", body)
+		}
+		if n := countDisabledAttrs(body); n != 0 {
+			t.Errorf("disabled control count = %d, want 0:\n%s", n, body)
+		}
+	})
+}
+
+// disabledAttrRe matches a disabled attribute on a rendered form
+// control. A bare substring match would also count the scorecard page's
+// inline script, which reads input.disabled.
+var disabledAttrRe = regexp.MustCompile(`(?m)(^|\s)disabled(\s|/|>|$)`)
+
+// countDisabledAttrs counts the disabled attributes in a rendered page.
+func countDisabledAttrs(body string) int {
+	return len(disabledAttrRe.FindAllString(body, -1))
 }
 
 // TestScorecardListBanding verifies the rendered Position cells use the

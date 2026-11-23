@@ -15,10 +15,16 @@ import (
 	"github.com/expr-lang/expr"
 	"github.com/flosch/pongo2/v6"
 	"github.com/go-chi/chi/v5"
+	"github.com/the-maldridge/authware"
 	"gorm.io/gorm"
 
 	"github.com/gizmo-platform/gameday/pkg/web"
 )
+
+// ErrPhaseFrozen is returned when a scorecard edit is refused because
+// the phase the match belongs to has been frozen.  Errors wrapping it
+// are surfaced to the operator as the reason the edit was rejected.
+var ErrPhaseFrozen = errors.New("phase is frozen")
 
 func (m *Module) uiViewScorecardList(w http.ResponseWriter, r *http.Request) {
 	// This function is quite complicated.  It needs to do 3 basic
@@ -222,6 +228,42 @@ func bandScorecardRows(rows []scorecardListRow) {
 	}
 }
 
+// phaseEditGuard reports whether the phase a placement belongs to still
+// accepts score edits.  A frozen phase is final, so when it is frozen
+// the guard logs the refused attempt, renders the error page naming the
+// phase, and returns false: callers return immediately, before touching
+// any data or scheduling a cloud push.
+func (m *Module) phaseEditGuard(w http.ResponseWriter, r *http.Request, phaseID uint) bool {
+	phase, err := gorm.G[GamePhase](m.db.DB).
+		Where(&GamePhase{ID: phaseID}).
+		First(r.Context())
+	if err != nil {
+		slog.Error("Error retreiving phase", "error", err)
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return false
+	}
+	if !phase.Frozen {
+		return true
+	}
+
+	operator := "anonymous"
+	if u, ok := r.Context().Value(authware.UserKey{}).(authware.User); ok {
+		operator = u.Identity
+	}
+	slog.Warn("Scorecard edit refused for frozen phase",
+		"phase", phase.ID, "name", phase.Name, "operator", operator)
+
+	// A 409 rather than a rendered-but-successful 200: the request
+	// conflicts with the phase's frozen state, matching how the cloud
+	// upload endpoint refuses a frozen contest.  DoTemplate writes the
+	// body afterwards, so the status survives.
+	w.WriteHeader(http.StatusConflict)
+	m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{
+		"error": fmt.Errorf("%w: %s is frozen and no longer accepts score edits", ErrPhaseFrozen, phase.Name),
+	})
+	return false
+}
+
 func (m *Module) uiViewScorecard(w http.ResponseWriter, r *http.Request) {
 	placementFilter := MatchPlacement{
 		PhaseID:    m.ws.StrToUint(chi.URLParam(r, "phase")),
@@ -268,11 +310,16 @@ func (m *Module) uiViewScorecard(w http.ResponseWriter, r *http.Request) {
 
 	profile, _ := r.Context().Value(web.ProfileKey{}).(web.Profile)
 
+	// A frozen phase is final, so its scorecards are read-only for
+	// everyone, referee included: the frozen flag joins the permission
+	// check in disabling the form rather than replacing it.
+	frozen := placement.Phase.Frozen
 	ctx := pongo2.Context{
 		"MatchInfo":     placement,
 		"Elements":      elements,
 		"ScorecardData": scd,
-		"edit_disable":  !profile.HasPermission(web.Permission{Module: ModuleName, Grant: PermissionReferee}),
+		"edit_disable":  frozen || !profile.HasPermission(web.Permission{Module: ModuleName, Grant: PermissionReferee}),
+		"phase_frozen":  frozen,
 	}
 
 	m.ws.DoTemplate(w, r, "views/game/scorecard.p2", ctx)
@@ -293,6 +340,12 @@ func (m *Module) uiViewScorecardSubmit(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Error("Error retreiving scorecard", "error", err)
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
+	}
+
+	// A frozen phase accepts no edits whatsoever: refuse before the
+	// transaction, so nothing is written and no push is scheduled.
+	if !m.phaseEditGuard(w, r, placement.PhaseID) {
 		return
 	}
 
