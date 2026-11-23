@@ -178,14 +178,48 @@ type scheduleRow struct {
 // scheduleSlot is one team's slot in a match, the input to
 // buildScheduleRows.  Both the onsite schedule (MatchPlacement) and the
 // cloud schedule (CloudMatchPlacement) map their rows to slots so they
-// render identically.
+// render identically.  FieldName and PositionName carry the display
+// names for outputs that list slots linearly (the team schedule
+// sheets); the grid view derives names from the field/position columns
+// instead, so those callers leave them empty.
 type scheduleSlot struct {
-	Round      int
-	Match      int
-	FieldID    uint
-	PositionID uint
-	Team       team.Team
-	State      MatchState
+	Round        int
+	Match        int
+	FieldID      uint
+	PositionID   uint
+	FieldName    string
+	PositionName string
+	Team         team.Team
+	State        MatchState
+}
+
+// phaseScheduleSlots loads a phase's match placements as schedule
+// slots, with team, field, and position data preloaded so both the
+// grid view and the team schedule sheets can be built from one query.
+func (m *Module) phaseScheduleSlots(ctx context.Context, phaseID uint) ([]scheduleSlot, error) {
+	placements, err := gorm.G[MatchPlacement](m.db.DB).
+		Preload("Team.Division", nil).
+		Preload("Field", nil).
+		Preload("Position", nil).
+		Where(&MatchPlacement{PhaseID: phaseID}).
+		Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slots := make([]scheduleSlot, 0, len(placements))
+	for _, p := range placements {
+		slots = append(slots, scheduleSlot{
+			Round:        p.Round,
+			Match:        p.Match,
+			FieldID:      p.FieldID,
+			PositionID:   p.PositionID,
+			FieldName:    p.Field.Name,
+			PositionName: p.Position.Name,
+			Team:         p.Team,
+			State:        p.State,
+		})
+	}
+	return slots, nil
 }
 
 // buildScheduleRows groups slots into one row per match, in match
@@ -248,28 +282,11 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	placements, err := gorm.G[MatchPlacement](m.db.DB).
-		Preload("Team.Division", nil).
-		Preload("Field", nil).
-		Preload("Position", nil).
-		Where(&MatchPlacement{PhaseID: gPhase}).
-		Find(r.Context())
+	slots, err := m.phaseScheduleSlots(r.Context(), gPhase)
 	if err != nil {
 		slog.Error("Error retreiving match placements", "error", err)
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
-	}
-
-	slots := make([]scheduleSlot, 0, len(placements))
-	for _, p := range placements {
-		slots = append(slots, scheduleSlot{
-			Round:      p.Round,
-			Match:      p.Match,
-			FieldID:    p.FieldID,
-			PositionID: p.PositionID,
-			Team:       p.Team,
-			State:      p.State,
-		})
 	}
 	schedule := buildScheduleRows(slots)
 

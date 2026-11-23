@@ -503,6 +503,7 @@ func New(scope string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Modu
 			r.Route("/schedule", func(r chi.Router) {
 				r.Get("/", m.uiViewPhaseList)
 				r.Get("/phases/{id}", m.uiViewPhaseSchedule)
+				r.Get("/phases/{id}/teams", m.uiViewPhaseTeamSchedules)
 				r.Get("/phases/{id}/stats", m.ws.GuardRoute(pAdmin, m.uiViewPhaseScoreStats))
 				r.Get("/phases/{id}/rankings", m.ws.GuardLogin(m.uiViewPhaseRankings))
 				r.Post("/phases/{id}/make-active", m.ws.GuardRoute(pSchedule, m.uiViewPhaseMakeActive))

@@ -25,6 +25,7 @@
               <div class="buttons">
                 {% if schedule[phase.ID] %}
                   <a class="button" href="schedule/phases/{{ phase.ID }}">View Schedule</a>
+                  <a class="button" href="schedule/phases/{{ phase.ID }}/teams">Team Schedules</a>
                   {% if profile | hasPermission:"GAME:ADMIN" %}
                     <a class="button" href="schedule/phases/{{ phase.ID }}/stats">Stats</a>
                   {% endif %}

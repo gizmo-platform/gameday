@@ -1,0 +1,52 @@
+{% extends "../../base.p2" %}
+
+{% block title %}Team Schedules{% endblock %}
+
+{% block content %}
+  <div class="box gameday-schedule">
+    <div class="content">
+      <h2>Team Schedules - {{ phase.Name | capfirst }}</h2>
+    </div>
+
+    <div class="buttons noprint">
+      <button class="button is-dark" onclick="window.print()">Print All</button>
+      <a class="button" href="{{ backPhases }}">Back to Phases</a>
+    </div>
+
+    {% if noTeamMatch %}
+      <p>No teams matched the given team numbers.</p>
+    {% elif not blocks %}
+      <p>No matches scheduled for this phase yet.</p>
+    {% endif %}
+
+    {% for block in blocks %}
+      <section class="schedule-team-block{% if forloop.First %} schedule-sheet-first{% endif %} mb-5">
+        <h3 class="title is-5">{{ block.Team.Name }} ({{ block.Team.Number }}){% if phase.DivisionAware %} &ndash; {{ block.Team.Division.Name }}{% endif %}</h3>
+        <p class="schedule-sheet-context">{{ phase.Name | capfirst }} schedule</p>
+        <table class="table schedule-table schedule-team-table">
+          <colgroup><col class="schedule-rm" /><col class="schedule-rm" /><col class="schedule-team-meta" /><col class="schedule-team-meta" /><col class="schedule-team-players" /></colgroup>
+          <thead>
+            <tr>
+              <th>R</th>
+              <th>M</th>
+              <th class="schedule-team-meta">Field</th>
+              <th class="schedule-team-meta">Position</th>
+              <th>Playing With</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in block.Rows %}
+              <tr>
+                <td>{{ row.Round }}</td>
+                <td>{{ row.Match }}</td>
+                <td class="schedule-team-meta">{{ row.FieldName }}</td>
+                <td class="schedule-team-meta">{{ row.Position | capfirst }}</td>
+                <td>{{ row.Others | join:", " }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </section>
+    {% endfor %}
+  </div>
+{% endblock %}

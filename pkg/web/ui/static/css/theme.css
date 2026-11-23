@@ -127,10 +127,30 @@ body.has-docked-footer > .section {
     border-color: var(--bulma-border-weak);
 }
 
+/*
+ * Per-sheet context for the team schedule printout: on screen every
+ * block shares one page header, so the line is only worth its ink once
+ * each block is on a page of its own.
+ */
+.gameday-schedule .schedule-sheet-context {
+    display: none;
+}
+
 @media print {
     body {
         font-size: small;
         print-color-adjust: exact;
+    }
+
+    /*
+     * The docked footer is a viewport-tall flex column whose only job is
+     * to hold the footer down, and the footer is never printed.  Forced
+     * page breaks are least reliable inside a flex item, so printed
+     * pages go back to plain block flow and fragment normally.
+     */
+    body.has-docked-footer {
+        display: block;
+        min-height: 0;
     }
 
     table, tr, th, td {
@@ -205,6 +225,68 @@ body.has-docked-footer > .section {
 
     .schedule-table tr {
         break-inside: avoid;
+    }
+
+    /*
+     * Team schedule sheets: one team per printed page, so one print job
+     * yields a handout per team.  The break is forced before every sheet
+     * but the first rather than after every sheet, which cannot leave a
+     * blank page at the end of the job; the page-break-* aliases cover
+     * engines that predate the break-* properties.
+     */
+    .gameday-schedule .schedule-team-block {
+        break-before: page;
+        page-break-before: always;
+    }
+
+    .gameday-schedule .schedule-team-block.schedule-sheet-first {
+        break-before: auto;
+        page-break-before: auto;
+    }
+
+    /*
+     * A sheet lists a team's matches, it is not a grid: R, M, Field and
+     * Position hug their content and Playing With takes all the space
+     * that is left.  The grid's fixed layout splits the page into equal
+     * fifths instead and spends a fifth of it on a column that only ever
+     * holds a position name.  Under auto layout a column asked for 1% and
+     * kept on one line resolves to exactly as wide as its content, and a
+     * column asked for the whole page is left holding what everything
+     * else did not use.
+     */
+    .gameday-schedule .schedule-team-table {
+        table-layout: auto;
+    }
+
+    /*
+     * Only the Playing With column has room to wrap, so it is also the
+     * only one that may: an auto-layout column squeezed to its minimum
+     * with the grid's anywhere wrap would split a match number like "13"
+     * across two lines instead of taking the few points it needs.
+     */
+    .gameday-schedule .schedule-team-table :is(th, td) {
+        overflow-wrap: normal;
+    }
+
+    .gameday-schedule .schedule-team-table col.schedule-team-meta {
+        width: 1%;
+    }
+
+    /* The wrap rule belongs on the cells: a style on the <col> alone is
+     * outranked by the rule above, and without it a column beside the
+     * greedy one shrinks to one character per line. */
+    .gameday-schedule .schedule-team-table .schedule-team-meta {
+        white-space: nowrap;
+    }
+
+    .gameday-schedule .schedule-team-table col.schedule-team-players {
+        width: 100%;
+    }
+
+    .gameday-schedule .schedule-sheet-context {
+        display: block;
+        font-size: 0.85rem;
+        margin: 0 0 0.4rem;
     }
 
     /* Schedules with two or more fields print on landscape pages. */
