@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queue Plate</title>
+<style>
+  html, body {
+    background: #000;
+    color: #fff;
+    margin: 0;
+    height: 100%;
+    font-family: sans-serif;
+  }
+  .queue-plate {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 4vh 3vw;
+    font-size: 2.75vh;
+  }
+  .queue-content {
+    width: 100%;
+    min-width: 0;
+  }
+  .queue-label,
+  .queue-match,
+  .queue-context {
+    text-align: center;
+  }
+  .queue-label {
+    font-size: 2.2em;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .queue-match {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0.4em;
+    margin-top: 0.1em;
+  }
+  .queue-match-word {
+    font-size: 1.6em;
+    font-weight: 600;
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+  .queue-match-number {
+    font-size: 6.5em;
+    font-weight: 800;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .queue-context {
+    font-size: 1.5em;
+    font-weight: 600;
+    opacity: 0.85;
+    margin-top: 0.2em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .queue-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6em;
+    margin-top: 1.6em;
+  }
+  .queue-field {
+    display: flex;
+    align-items: stretch;
+    gap: 0.5em;
+    min-width: 0;
+  }
+  .queue-field-name {
+    align-self: center;
+    font-size: 1.3em;
+    font-weight: 700;
+    min-width: 6.5em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .queue-segments {
+    display: flex;
+    align-items: stretch;
+    gap: 0.4em;
+    flex: 1;
+    min-width: 0;
+  }
+  .queue-segment {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 0.3em 0.6em;
+    min-width: 0;
+  }
+  .queue-team-number {
+    font-size: 2.2em;
+    font-weight: 800;
+    line-height: 1.05;
+    color: black;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .queue-team-name {
+    font-size: 1.05em;
+    font-weight: 600;
+    color: black;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
+</head>
+<body>
+{% if plate.Match %}
+<div class="queue-plate" id="queue-plate">
+  <div class="queue-content">
+    <div class="queue-label">{{ plate.Label }}</div>
+    <div class="queue-match">
+      <div class="queue-match-word">MATCH</div>
+      <div class="queue-match-number">{{ plate.Match }}</div>
+    </div>
+    <div class="queue-context">{{ plate.Phase }} &middot; Round {{ plate.Round }}</div>
+    <div class="queue-fields">
+{% for group in plate.Fields %}
+      <div class="queue-field">
+        <div class="queue-field-name">{{ group.Field.Name }}</div>
+        <div class="queue-segments">
+{% for segment in group.Segments %}
+          <div class="queue-segment" style="background-color: #{{ segment.Position.Color2 }}; color: black;">
+            <div class="queue-team-number">{{ segment.Team.Number }}</div>
+            <div class="queue-team-name">{{ segment.Team.Name }}</div>
+          </div>
+{% endfor %}
+        </div>
+      </div>
+{% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+<script>
+(function () {
+  "use strict";
+  var POLL_MS = 5000;
+  var MIN_SCALE = 0.6;
+  var MIDDLE = " \u00b7 ";
+  var dataURL = window.location.pathname.replace(/\/$/, "") + "/data";
+  var lastPlate = null;
+
+  function el(className, text) {
+    var d = document.createElement("div");
+    d.className = className;
+    if (text !== undefined && text !== null) {
+      d.textContent = text;
+    }
+    return d;
+  }
+
+  // naturalWidth reports how wide a flex child wants to be, undoing the
+  // grow and shrink the layout uses to share the row out.
+  function naturalWidth(node) {
+    var grow = node.style.flexGrow;
+    var shrink = node.style.flexShrink;
+    var basis = node.style.flexBasis;
+    node.style.flexGrow = "0";
+    node.style.flexShrink = "0";
+    node.style.flexBasis = "auto";
+    var cs = getComputedStyle(node);
+    var width = node.offsetWidth + parseFloat(cs.marginLeft || 0) + parseFloat(cs.marginRight || 0);
+    node.style.flexGrow = grow;
+    node.style.flexShrink = shrink;
+    node.style.flexBasis = basis;
+    return width;
+  }
+
+  function rowNeeded(row) {
+    var gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+    var needed = 0;
+    var name = row.querySelector(".queue-field-name");
+    if (name) {
+      needed += naturalWidth(name);
+    }
+    var segments = row.querySelectorAll(".queue-segment");
+    var innerGap = 0;
+    if (segments.length > 1) {
+      innerGap = parseFloat(getComputedStyle(row.querySelector(".queue-segments")).columnGap) || 0;
+    }
+    for (var i = 0; i < segments.length; i++) {
+      needed += naturalWidth(segments[i]) + (i > 0 ? innerGap : 0);
+    }
+    if (name && segments.length) {
+      needed += gap;
+    }
+    return needed;
+  }
+
+  // fitPlate scales the graphic's single font size down until the
+  // widest field row fits the viewport and the stack fits its height,
+  // so a 16-team queue still fits the key area. Below the floor the
+  // ellipsis rules take over instead of the graphic overflowing.
+  function fitPlate(root) {
+    var content = root.querySelector(".queue-content");
+    if (!content) {
+      return;
+    }
+    root.style.fontSize = "";
+    var availableWidth = root.clientWidth;
+    var availableHeight = root.clientHeight;
+    var scale = 1;
+    var rows = content.querySelectorAll(".queue-field");
+    for (var i = 0; i < rows.length; i++) {
+      var needed = rowNeeded(rows[i]);
+      if (needed > 0) {
+        scale = Math.min(scale, availableWidth / needed);
+      }
+    }
+    if (content.offsetHeight > availableHeight && content.offsetHeight > 0) {
+      scale = Math.min(scale, availableHeight / content.offsetHeight);
+    }
+    if (scale >= 1) {
+      return;
+    }
+    if (scale < MIN_SCALE) {
+      scale = MIN_SCALE;
+    }
+    root.style.fontSize = (parseFloat(getComputedStyle(root).fontSize) * scale) + "px";
+  }
+
+  function render(plate) {
+    lastPlate = plate;
+    var root = document.getElementById("queue-plate");
+    if (!plate.current) {
+      if (root) {
+        root.remove();
+      }
+      return;
+    }
+    if (!root) {
+      root = el("queue-plate");
+      root.id = "queue-plate";
+      root.appendChild(el("queue-content"));
+      document.body.appendChild(root);
+    }
+    root.style.fontSize = "";
+    var content = root.querySelector(".queue-content");
+    content.textContent = "";
+    content.appendChild(el("queue-label", plate.label || "IN QUEUE"));
+
+    var match = el("queue-match");
+    match.appendChild(el("queue-match-word", "MATCH"));
+    match.appendChild(el("queue-match-number", String(plate.match)));
+    content.appendChild(match);
+    content.appendChild(el("queue-context", (plate.phase || "") + MIDDLE + "Round " + plate.round));
+
+    var fields = el("queue-fields");
+    var groups = plate.fields || [];
+    for (var i = 0; i < groups.length; i++) {
+      var row = el("queue-field");
+      row.appendChild(el("queue-field-name", groups[i].field || ""));
+      var holder = el("queue-segments");
+      var segments = groups[i].segments || [];
+      for (var j = 0; j < segments.length; j++) {
+        var seg = segments[j];
+        var cell = el("queue-segment");
+        cell.style.backgroundColor = "#" + seg.color;
+        cell.style.color = "black";
+        cell.appendChild(el("queue-team-number", seg.team ? String(seg.team.number) : ""));
+        cell.appendChild(el("queue-team-name", seg.team ? seg.team.name : ""));
+        holder.appendChild(cell);
+      }
+      row.appendChild(holder);
+      fields.appendChild(row);
+    }
+    content.appendChild(fields);
+    fitPlate(root);
+  }
+
+  function poll() {
+    fetch(dataURL, { cache: "no-store" })
+      .then(function (resp) {
+        if (!resp.ok) {
+          return null;
+        }
+        return resp.json();
+      })
+      .then(function (plate) {
+        if (plate) {
+          render(plate);
+        }
+      })
+      .catch(function () { })
+      .then(function () {
+        setTimeout(poll, POLL_MS);
+      });
+  }
+
+  window.addEventListener("resize", function () {
+    if (lastPlate) {
+      render(lastPlate);
+    }
+  });
+
+  var initialPlate = document.getElementById("queue-plate");
+  if (initialPlate) {
+    fitPlate(initialPlate);
+  }
+  setTimeout(poll, POLL_MS);
+})();
+</script>
+</body>
+</html>

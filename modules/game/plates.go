@@ -24,6 +24,14 @@ type fieldPlateIndexRow struct {
 	Current int
 }
 
+// queuePlateIndexRow is one queue offset's line on the plates index.
+// Current is the match that offset names, or 0 when the phase has no
+// match that far back.
+type queuePlateIndexRow struct {
+	Offset  int
+	Current int
+}
+
 // uiViewPlates lists every plate kind the module serves. Each plate
 // kind gets a section here and a sibling route subtree; field plates
 // are the first.
@@ -53,6 +61,21 @@ func (m *Module) uiViewPlates(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 
+	queueRows := make([]queuePlateIndexRow, 0, queuePlateIndexCount)
+	for offset := 1; offset <= queuePlateIndexCount; offset++ {
+		row := queuePlateIndexRow{Offset: offset}
+		plate, err := m.queuePlateFor(r.Context(), offset)
+		if err != nil {
+			slog.Error("Error resolving queue plate", "error", err, "offset", offset)
+			m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+			return
+		}
+		if plate != nil {
+			row.Current = plate.Match
+		}
+		queueRows = append(queueRows, row)
+	}
+
 	active, err := m.matchPlateCurrent(r.Context())
 	if err != nil {
 		slog.Error("Error resolving match plate", "error", err)
@@ -69,5 +92,7 @@ func (m *Module) uiViewPlates(w http.ResponseWriter, r *http.Request) {
 		"fieldPlateBase": path.Join(m.basePath, "plates", "field"),
 		"matchCurrent":   matchCurrent,
 		"matchPlateURL":  path.Join(m.basePath, "plates", "match"),
+		"queueOffsets":   queueRows,
+		"queuePlateBase": path.Join(m.basePath, "plates", "queue"),
 	})
 }

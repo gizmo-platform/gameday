@@ -347,10 +347,12 @@ func TestPlatesIndexPage(t *testing.T) {
 			t.Errorf("plates index missing %q", want)
 		}
 	}
-	// Two dash rows: Quiet Field and the Field 1 that Migrate seeds,
-	// both idle. The live Arena row shows its match number instead.
-	if got := strings.Count(body, "&mdash;"); got != 2 {
-		t.Errorf("dash count = %d, want 2 (the two idle fields)", got)
+	// Four dash rows: Quiet Field and the Field 1 that Migrate seeds,
+	// both idle, plus the two queue offsets that step past the phase's
+	// single match. The live Arena row shows its match number instead,
+	// as does queue offset 1.
+	if got := strings.Count(body, "&mdash;"); got != 4 {
+		t.Errorf("dash count = %d, want 4 (two idle fields, two empty queue offsets)", got)
 	}
 }
 

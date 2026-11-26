@@ -547,6 +547,10 @@ func New(scope string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Modu
 					r.Get("/", m.uiViewMatchPlate)
 					r.Get("/data", m.uiViewMatchPlateData)
 				})
+				r.Route("/queue", func(r chi.Router) {
+					r.Get("/{offset}", m.uiViewQueuePlate)
+					r.Get("/{offset}/data", m.uiViewQueuePlateData)
+				})
 			})
 		} else {
 			// The cloud setup endpoint is public on purpose: the game file

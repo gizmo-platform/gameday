@@ -40,6 +40,38 @@
       </tr>
     </table>
 
+    <h3 class="title is-5 mt-5">Queue Plates</h3>
+    <p>
+      The teams that should be present in the queue area now, and the ones
+      due behind them, grouped by field and filled with each position's
+      alternate color. Offset 1 is the match the clock will start next,
+      offset 2 the one after that, and so on; an offset past the end of the
+      phase shows nothing.
+    </p>
+
+    <table class="table">
+      <tr>
+        <th>Offset</th>
+        <th>Match Called</th>
+        <th>Actions</th>
+      </tr>
+      {% for row in queueOffsets %}
+        <tr>
+          <td>{{ row.Offset }}</td>
+          <td>
+            {% if row.Current %}
+              {{ row.Current }}
+            {% else %}
+              &mdash;
+            {% endif %}
+          </td>
+          <td>
+            <a class="button" href="{{ queuePlateBase }}/{{ row.Offset }}" target="_blank">Open</a>
+          </td>
+        </tr>
+      {% endfor %}
+    </table>
+
     <h3 class="title is-5 mt-5">Field Plates</h3>
     <p>
       One lower-third per field, showing the teams of the field's current
