@@ -73,6 +73,36 @@ func seedPlateMatch(t *testing.T) (*Module, *db.DB, Field, GamePhase) {
 	return m, d, field, phase
 }
 
+// plateDeclarations returns the declaration blocks of every rule in a plate
+// page's <style> whose selector list names the given selector, so a test can
+// compare what two boxes are actually told rather than grep the whole page.
+func plateDeclarations(t *testing.T, body string, selector string) []string {
+	t.Helper()
+
+	start := strings.Index(body, "<style>")
+	end := strings.Index(body, "</style>")
+	if start < 0 || end < start {
+		t.Fatalf("plate page has no <style> block")
+	}
+	var blocks []string
+	for _, rule := range strings.Split(body[start+len("<style>"):end], "}") {
+		parts := strings.SplitN(rule, "{", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		for _, sel := range strings.Split(parts[0], ",") {
+			if strings.TrimSpace(sel) == selector {
+				blocks = append(blocks, parts[1])
+				break
+			}
+		}
+	}
+	if len(blocks) == 0 {
+		t.Fatalf("no CSS rule for %q in plate page", selector)
+	}
+	return blocks
+}
+
 func TestFieldPlateCurrentMatch(t *testing.T) {
 	t.Run("no active phase yields nothing", func(t *testing.T) {
 		m, _ := newTestModule(t)
@@ -225,6 +255,36 @@ func TestFieldPlatePage(t *testing.T) {
 			t.Errorf("plate page missing %q", want)
 		}
 	}
+
+	t.Run("every box in the bar shares one text size and line", func(t *testing.T) {
+		// A lower third reads as one band only when the field name and the
+		// team names sit on a single baseline, which holds when both boxes
+		// take the bar's font size, one line-height, and one padding. The
+		// field name is differentiated by weight alone.
+		blocks := []struct {
+			selector string
+			css      string
+		}{
+			{".plate-field", strings.Join(plateDeclarations(t, body, ".plate-field"), "")},
+			{".plate-segment", strings.Join(plateDeclarations(t, body, ".plate-segment"), "")},
+		}
+		for _, box := range blocks {
+			if !strings.Contains(box.css, "font-size: 1em") {
+				t.Errorf("%s must use the bar's font size so its baseline matches the other boxes: %s", box.selector, box.css)
+			}
+			if strings.Contains(box.css, "align-self") {
+				t.Errorf("%s must not override the bar's stretch alignment, which keeps the box tops level: %s", box.selector, box.css)
+			}
+			for _, want := range []string{"line-height: 1.3", "padding: 0.4em 0.75em"} {
+				if !strings.Contains(box.css, want) {
+					t.Errorf("%s missing %q: %s", box.selector, want, box.css)
+				}
+			}
+		}
+		if strings.Contains(body, "1.16em") {
+			t.Error("plate CSS must not enlarge one box's text past the others")
+		}
+	})
 
 	t.Run("no current match leaves the page black", func(t *testing.T) {
 		if err := d.Model(&GamePhase{}).Where("id = ?", phase.ID).Update("active", false).Error; err != nil {
