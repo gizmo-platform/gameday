@@ -809,6 +809,15 @@ zero-based team indexes, `-1` = empty slot. Header records the search
 metadata (`iterations`, `restarts`, `seed`, `cost`) for reviewability.
 Adding a shape = run `bake schedules`, commit the files, rebuild.
 
+**Coverage**: 363 artifacts, all at positions 4 with round caps 6-8 —
+1 field for 5-50 teams, 2 fields for 12-50, 3 fields for 75-110. A request
+that misses (other position counts, more rounds than every cap, a team
+count inside a gap) falls through to live annealing at the 1M-move
+ceiling, which stays fast but is measurably weaker than a baked design.
+The 3-field range was extended down from 85 to 75 so a large event whose
+split comes in short of its expected size is still served by an artifact
+rather than by a live search.
+
 **Recorded fairness**: `BakeSchedule` scores the design before writing it,
 so every artifact also carries `consecutive_slots` and
 `worst_field_spread` — the same two numbers the preview page shows. Neither
@@ -816,10 +825,11 @@ is `omitempty`, so an artifact that carries no fairness keys at all is one
 baked before the fairness objective existed, and both are
 relabeling-invariant, so they describe what any event of that shape
 receives. `bake schedules` prints them per shape
-(`consecutive-slots=N field-spread=N`). All 333 artifacts were re-baked
-when the fairness terms landed: the archive, not the objective, is what an
-event receives, so a shape covered by a stale artifact would keep the
-schedule the operator complained about.
+(`consecutive-slots=N field-spread=N`). Every artifact was re-baked when
+the fairness terms landed (333 then, 363 after the 3-field extension): the
+archive, not the objective, is what an event receives, so a shape covered
+by a stale artifact would keep the schedule the operator complained
+about.
 
 **Active width**: an optional `active_positions` key (omitted = full
 `positions`, so all legacy artifacts parse unchanged) records the narrower
