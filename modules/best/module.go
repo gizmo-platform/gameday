@@ -13,6 +13,7 @@ import (
 
 	"github.com/gizmo-platform/gameday/modules"
 	"github.com/gizmo-platform/gameday/modules/game"
+	"github.com/gizmo-platform/gameday/modules/team"
 	"github.com/gizmo-platform/gameday/pkg/db"
 	"github.com/gizmo-platform/gameday/pkg/web"
 )
@@ -27,6 +28,15 @@ const (
 	// registry from init(), since wildcard semantics belong to BEST,
 	// not to the game module.
 	RoleWildcard game.PhaseRole = "Wildcard"
+
+	// ParticipationRoleRookieBowl and ParticipationRoleInnovationLeague
+	// are participation roles for events that run split championships.
+	// They are registered with the team module's participation-role
+	// registry from init(), and the cloud entrypoint links BEST so the
+	// vocabulary is identical in both scopes even though the module
+	// itself only loads onsite.
+	ParticipationRoleRookieBowl       team.ParticipationRole = "RookieBowl"
+	ParticipationRoleInnovationLeague team.ParticipationRole = "InnovationLeague"
 )
 
 //go:embed ui/*

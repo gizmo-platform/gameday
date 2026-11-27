@@ -380,12 +380,12 @@ Game:
 
 | Key | Meaning |
 |-----|---------|
-| `Filter` | The registered filter name. One of `Roster`, `ScoreboardRanking`, or `BESTNotebook`. |
+| `Filter` | The registered filter name. One of `Roster`, `ScoreboardRanking`, `BESTNotebook`, or `ParticipationRole`. |
 | `Mode` | `include` or `exclude`. `include` keeps the rows the filter selects; `exclude` drops them. |
 | `SelectFrom` | The `ID` of the source phase whose scoreboard feeds this filter. `0` means the full team roster (no source phase). |
 | `SliceExpr` | An expression, evaluated to an **integer**, that sets the cutoff. Must evaluate to an int or the filter fails. |
 | `When` | Optional boolean [expr-lang/expr](https://expr-lang.org/) expression gating whether this filter runs at all. Empty (omitted) means always applied. See "Conditional filters" below. |
-| `Rule` | A **human-readable label only** (e.g. `PickAll`, `PickTop4`). It is echoed into per-team advancement determinations for humans but has **no effect on the logic**. Do not encode behavior in it. |
+| `Rule` | Usually a **human-readable label only** (e.g. `PickAll`, `PickTop4`). It is echoed into per-team advancement determinations for humans and has **no effect on the logic**. The one exception is `ParticipationRole`, whose rule names the roles it selects (see below). |
 
 ### How multiple filters combine
 
@@ -417,7 +417,7 @@ after the last filter runs, so a phase whose filters are all `include`
 advances the union of everything selected, while a lone `exclude` filter
 advances nothing.
 
-### The three valid filters
+### The four valid filters
 
 **`Roster`** — operates on the full team roster. `include` adds every team;
 `exclude` removes every team. It ignores `SliceExpr`. A phase with a single
@@ -467,6 +467,30 @@ with no notebook score is rejected in `include` mode and left untouched in
 > all rows whose *rank* is ≤ N. They coincide only when there are no ties.
 
 `BESTNotebook` is only available when the **BEST module** is loaded (see §8).
+
+**`ParticipationRole`** — selects teams by their *participation role*: a
+per-team tag (`Exhibition`, `NonAdvancing`, `RookieBowl` or `InnovationLeague`
+for events with split championships, or none) authored on the cloud contest
+roster and editable onsite. Unlike every other filter, its `Rule` is
+machine-read: a comma-separated list of role tokens, e.g.
+`Exhibition,NonAdvancing`. `Standard` names the default state (a team with no
+role assigned). Empty rules and unknown role tokens are rejected by
+`gameday debug game lint`, so a typo fails at authoring time, not on event
+day. It ignores `SliceExpr` and works at any `SelectFrom`. The canonical use
+keeps non-advancing teams out of advancing phases:
+
+```yaml
+- Rule: DropNonStandard
+  Filter: ParticipationRole
+  Mode: exclude
+  SelectFrom: 0
+```
+
+Remember the pool model: a lone `exclude` advances nothing. To schedule
+"everyone except the exhibition teams", put a `Roster` include first so the
+pool is full before the exclude carves out the roled teams. Roles are inert
+tags: a roled team still plays, scores, and appears on every screen, plate,
+and award unless a filter like this one acts on the role.
 
 ### Conditional filters (`When`)
 

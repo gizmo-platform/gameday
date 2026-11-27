@@ -56,6 +56,13 @@ type ContestRoster struct {
 
 	TeamID uint `gorm:"uniqueIndex:idx_contest_roster,composite"`
 	Team   team.Team
+
+	// Role is the per-contest participation standing authored on the
+	// cloud roster (see the team module's roles.go). It is the truth
+	// the cloud exports; onsite servers may edit their copy freely,
+	// because re-imports never write it back over an operator's
+	// change.
+	Role team.ParticipationRole `gorm:"column:participation_role"`
 }
 
 // clearerEntry pairs a module's registered name with the contest data
@@ -138,6 +145,7 @@ func New(scope string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Modu
 		r.Get("/{id}/roster/add", m.ws.GuardRoute(pAdmin, m.uiViewRosterAddForm))
 		r.Post("/{id}/roster/add", m.ws.GuardRoute(pAdmin, m.uiViewRosterAdd))
 		r.Post("/{id}/roster/{team_id}/delete", m.ws.GuardRoute(pAdmin, m.uiViewRosterRemove))
+		r.Post("/{id}/roster/{team_id}/role", m.ws.GuardRoute(pAdmin, m.uiViewRosterSetRole))
 
 		r.Get("/cloud/contests", m.cloudContestsData)
 		r.Get("/cloud/contests/{id}/roster", m.cloudContestRosterData)
@@ -538,6 +546,7 @@ func (m *Module) uiViewRoster(w http.ResponseWriter, r *http.Request) {
 		"contest":  c,
 		"roster":   roster,
 		"basePath": m.basePath,
+		"roles":    team.ParticipationRoles(),
 	})
 }
 
@@ -627,6 +636,7 @@ func (m *Module) uiViewRosterAddForm(w http.ResponseWriter, r *http.Request) {
 		"contest":    c,
 		"teams":      candidates,
 		"rosterPath": m.rosterPath(id),
+		"roles":      team.ParticipationRoles(),
 	})
 }
 
@@ -639,6 +649,13 @@ func (m *Module) uiViewRosterAdd(w http.ResponseWriter, r *http.Request) {
 
 	r.ParseForm()
 	teamID := m.ws.StrToUint(r.FormValue("roster_team"))
+	role, ok := team.ParseParticipationRole(strings.TrimSpace(r.FormValue("roster_role")))
+	if !ok {
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{
+			"error": fmt.Errorf("unknown participation role %q", r.FormValue("roster_role")),
+		})
+		return
+	}
 
 	if _, err := gorm.G[team.Team](m.db.DB).Where(&team.Team{ID: teamID}).First(r.Context()); err != nil {
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
@@ -657,7 +674,43 @@ func (m *Module) uiViewRosterAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := m.db.Create(&ContestRoster{ContestID: id, TeamID: teamID}).Error; err != nil {
+	if err := m.db.Create(&ContestRoster{ContestID: id, TeamID: teamID, Role: role}).Error; err != nil {
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
+	}
+
+	http.Redirect(w, r, m.rosterPath(id), http.StatusSeeOther)
+}
+
+func (m *Module) uiViewRosterSetRole(w http.ResponseWriter, r *http.Request) {
+	id := m.ws.StrToUint(chi.URLParam(r, "id"))
+	teamID := m.ws.StrToUint(chi.URLParam(r, "team_id"))
+
+	// frozenGuard also confirms the contest exists.
+	if !m.frozenGuard(w, r) {
+		return
+	}
+
+	r.ParseForm()
+	role, ok := team.ParseParticipationRole(strings.TrimSpace(r.FormValue("roster_role")))
+	if !ok {
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{
+			"error": fmt.Errorf("unknown participation role %q", r.FormValue("roster_role")),
+		})
+		return
+	}
+
+	existing, err := gorm.G[ContestRoster](m.db.DB).
+		Where(&ContestRoster{ContestID: id, TeamID: teamID}).
+		First(r.Context())
+	if err != nil {
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
+	}
+
+	if _, err := gorm.G[ContestRoster](m.db.DB).
+		Where(&ContestRoster{ID: existing.ID}).
+		Update(r.Context(), "Role", role); err != nil {
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}

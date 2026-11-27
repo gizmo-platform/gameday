@@ -25,16 +25,21 @@ type TeamRow struct {
 	Number   int
 	Division string
 	Region   string
+	// Role is the raw participation-role token as authored upstream
+	// (see roles.go); the empty string means Standard.
+	Role string
 }
 
 // upsertTeamRows persists a set of roster rows: it gets or creates the
 // divisions and regions the rows reference, then upserts each team
 // keyed on team number. A re-import updates existing rows in place
-// instead of duplicating them. Disabled is deliberately absent from
-// the update set so a re-import cannot resurrect a manually-disabled
-// team. It returns the number of rows applied; per-row upsert failures
-// are logged and skipped, while division/region lookup or create
-// failures are returned.
+// instead of duplicating them. Disabled and Role are deliberately
+// absent from the update set so a re-import cannot resurrect a
+// manually-disabled team or overwrite a role an operator set onsite;
+// both still land on inserts for brand-new teams. It returns the
+// number of rows applied; per-row upsert failures are logged and
+// skipped, while division/region lookup or create failures are
+// returned.
 func (m *Module) upsertTeamRows(ctx context.Context, rows []TeamRow) (int, error) {
 	// Get or create all divisions referenced by the rows
 	divisionMap := make(map[string]uint)
@@ -83,6 +88,7 @@ func (m *Module) upsertTeamRows(ctx context.Context, rows []TeamRow) (int, error
 			Number:     row.Number,
 			DivisionID: divisionMap[row.Division],
 			RegionID:   regionMap[row.Region],
+			Role:       normalizeImportedRole(row.Role),
 		}, clause.OnConflict{
 			Columns:   []clause.Column{{Name: "number"}},
 			DoUpdates: clause.AssignmentColumns([]string{"name", "division_id", "region_id"}),

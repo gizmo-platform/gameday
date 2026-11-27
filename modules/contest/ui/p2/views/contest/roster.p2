@@ -30,6 +30,7 @@
           <th>Name</th>
           <th>Division</th>
           <th>Region</th>
+          <th>Role</th>
           {% if profile | hasPermission:"CONTEST:ADMIN" %}
             <th>Actions</th>
           {% endif %}
@@ -42,6 +43,25 @@
             <td>{{ row.Team.Region.Name }}</td>
             {% if profile | hasPermission:"CONTEST:ADMIN" %}
               <td>
+                <form method="POST" action="{{ pageBase }}/{{ row.Team.ID }}/role" class="is-flex is-align-items-center">
+                  <div class="select">
+                    <select name="roster_role" {% if contest.Frozen %}disabled{% endif %}>
+                      <option value="" {% if not row.Role %}selected{% endif %}>Standard</option>
+                      {% for role in roles %}
+                        <option value="{{ role }}" {% if role == row.Role %}selected{% endif %}>{{ role }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <button type="submit" class="button ml-2" {% if contest.Frozen %}disabled{% endif %}>Save</button>
+                </form>
+              </td>
+            {% else %}
+              <td>
+                {% if row.Role %}<span class="tag is-warning">{{ row.Role }}</span>{% endif %}
+              </td>
+            {% endif %}
+            {% if profile | hasPermission:"CONTEST:ADMIN" %}
+              <td>
                 <form method="POST" action="{{ pageBase }}/{{ row.Team.ID }}/delete">
                   <button type="submit" class="button" {% if contest.Frozen %}disabled{% endif %}>Remove</button>
                 </form>
@@ -50,7 +70,7 @@
           </tr>
         {% empty %}
           <tr>
-            <td colspan="5">The roster is empty. Start it from the region or add teams manually.</td>
+            <td colspan="6">The roster is empty. Start it from the region or add teams manually.</td>
           </tr>
         {% endfor %}
       </table>

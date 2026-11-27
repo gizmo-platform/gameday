@@ -67,7 +67,7 @@
         {% for team in teams %}
         <tr>
           <td>{{ team.Number }}</td>
-          <td>{{ team.Name }}{% if team.Disabled %} <span class="tag is-dark">Disabled</span>{% endif %}</td>
+          <td>{{ team.Name }}{% if team.Disabled %} <span class="tag is-dark">Disabled</span>{% endif %}{% if team.Role %} <span class="tag is-warning">{{ team.Role }}</span>{% endif %}</td>
           <td>{{ team.Division.Name }}</td>
           <td>{{ team.Region.Name }}</td>
           {% if profile | hasPermission:"TEAM:ADMIN" %}

@@ -62,6 +62,18 @@ type AdvancementFilterReadiness interface {
 	CanRun(context.Context, *AdvancementFilterContext) (bool, string, error)
 }
 
+// AdvancementFilterRuleLint is an optional interface an
+// AdvancementFilter may implement to validate its Rule without a
+// database or a scoreboard.  LintConfig calls it after the filter
+// registration check, so a malformed or unresolvable rule (a typo in
+// a role name, for instance) surfaces in `debug game lint` rather
+// than as a runtime error on the first schedule generation that runs
+// the filter.  A filter that does not implement this interface has
+// its rule accepted as-is.
+type AdvancementFilterRuleLint interface {
+	LintRule(rule string) error
+}
+
 // filterCanRun reports whether a registered filter can run right now.
 // A filter that does not implement AdvancementFilterReadiness is
 // always ready.  A CanRun error is reported as not-ready with the
@@ -84,12 +96,11 @@ func filterCanRun(ctx context.Context, f AdvancementFilter, sctx *AdvancementFil
 // pass, or that division's teams on a division pass of a
 // division-aware phase, so len(Roster) in a slicing expression means
 // the same thing as it does in a When or Suppress expression.
-// Remaining is the
-// roster with any teams blocked by an earlier exclude filter removed,
-// and the Scoreboard is filtered the same way, so a filter's cutoff
-// applies to the teams that remain.  Scoreboard is empty for
-// roster-sourced filters (SelectFrom of 0), which must scope their
-// selection from Pool.
+// Remaining is the roster with any teams blocked by an earlier exclude
+// filter removed, and the Scoreboard is filtered the same way, so a
+// filter's cutoff applies to the teams that remain.  Scoreboard is
+// empty for roster-sourced filters (SelectFrom of 0), which must scope
+// their selection from Pool.
 type AdvancementFilterContext struct {
 	Roster     map[uint]team.Team
 	Remaining  map[uint]team.Team

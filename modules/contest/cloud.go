@@ -75,6 +75,7 @@ func (m *Module) cloudContestRosterData(w http.ResponseWriter, r *http.Request) 
 			Name:     row.Team.Name,
 			Division: row.Team.Division.Name,
 			Region:   row.Team.Region.Name,
+			Role:     string(row.Role),
 		})
 	}
 

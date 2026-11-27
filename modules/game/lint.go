@@ -72,8 +72,12 @@ func LintConfig(c Config) []error {
 		for _, filter := range phase.AdvancementFilters {
 			flabel := fmt.Sprintf("%s filter %q (rule %q)", label, filter.Filter, filter.Rule)
 
-			if _, ok := filters[filter.Filter]; !ok {
+			if f, ok := filters[filter.Filter]; !ok {
 				report("%s: advancement filter %q is not registered", label, filter.Filter)
+			} else if lint, ok := f.(AdvancementFilterRuleLint); ok {
+				if err := lint.LintRule(filter.Rule); err != nil {
+					report("%s: %v", flabel, err)
+				}
 			}
 
 			if filter.SelectFrom != 0 {

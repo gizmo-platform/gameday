@@ -47,6 +47,21 @@
       </div>
 
       <div class="field">
+        <label class="label" for="team_role">Participation Role</label>
+        <div class="control is-expanded">
+          <div class="select is-fullwidth">
+            <select name="team_role">
+              <option value="" {% if not team.Role %}selected{% endif %}>Standard</option>
+              {% for role in roles %}
+                <option value="{{ role }}" {% if role == team.Role %}selected{% endif %}>{{ role }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <p class="help">Roles are interpreted only by advancement filters configured in the game file.</p>
+      </div>
+
+      <div class="field">
         <div class="control">
           <label class="checkbox" for="team_disabled">
             <input type="checkbox" name="team_disabled" value="1" {% if team.Disabled %}checked{% endif %} />

@@ -270,6 +270,7 @@ func (m *OnsiteModule) importContestRoster(ctx context.Context, id uint) {
 			Number:   t.Number,
 			Division: division,
 			Region:   t.Region,
+			Role:     t.Role,
 		})
 	}
 

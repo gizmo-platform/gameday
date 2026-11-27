@@ -25,6 +25,12 @@ type TeamInfo struct {
 	Name     string `json:"name"`
 	Division string `json:"division"`
 	Region   string `json:"region"`
+	// Role is the raw participation-role token as authored on the
+	// cloud roster; empty means Standard. Omitted from the JSON when
+	// empty so an old cloud (no field) and a new onsite client, or a
+	// new cloud and an old onsite client, interoperate unchanged. It
+	// never carries the "Standard" display token.
+	Role string `json:"role,omitempty"`
 }
 
 // GetRegions lists every cloud region with its team count, ordered

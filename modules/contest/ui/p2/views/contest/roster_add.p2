@@ -24,6 +24,20 @@
           </div>
         </div>
         <div class="field">
+          <label class="label">Participation Role</label>
+          <div class="control">
+            <div class="select">
+              <select name="roster_role">
+                <option value="" selected>Standard</option>
+                {% for role in roles %}
+                  <option value="{{ role }}">{{ role }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <p class="help">Roles are interpreted only by advancement filters configured in the game file.</p>
+        </div>
+        <div class="field">
           <div class="control">
             <button type="submit" class="button is-primary">Add</button>
             <a class="button" href="{{ rosterPath }}">Cancel</a>

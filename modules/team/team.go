@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,6 +71,12 @@ type Team struct {
 	Division   Division
 	RegionID   uint
 	Region     Region
+
+	// ParticipationRole tags the team's competitive standing (see
+	// roles.go). Column name spells the word out because "role" is
+	// quoted inconsistently in raw SQL (same reason as the game
+	// module's phase_role column).
+	Role ParticipationRole `gorm:"column:participation_role"`
 
 	// When true, the team is excluded from default roster queries.
 	Disabled bool
@@ -473,6 +480,7 @@ func (m *Module) uiViewImportTeamsSubmit(w http.ResponseWriter, r *http.Request)
 			Number:   n,
 			Division: team["Division"],
 			Region:   team["Region"],
+			Role:     strings.TrimSpace(team["Role"]),
 		})
 	}
 
@@ -507,6 +515,7 @@ func (m *Module) uiViewAddForm(w http.ResponseWriter, r *http.Request) {
 	ctx := pongo2.Context{
 		"divisions": divisions,
 		"regions":   regions,
+		"roles":     ParticipationRoles(),
 	}
 
 	m.ws.DoTemplate(w, r, "views/team/form_single.p2", ctx)
@@ -542,10 +551,18 @@ func (m *Module) uiViewEditForm(w http.ResponseWriter, r *http.Request) {
 		return regions[i].Name < regions[j].Name
 	})
 
+	// Keep a stored role the registry no longer knows about visible in
+	// the dropdown so editing a team cannot silently erase it.
+	roles := ParticipationRoles()
+	if t.Role != "" && !slices.Contains(roles, t.Role) {
+		roles = append(roles, t.Role)
+	}
+
 	ctx := pongo2.Context{
 		"team":      t,
 		"divisions": divisions,
 		"regions":   regions,
+		"roles":     roles,
 	}
 
 	m.ws.DoTemplate(w, r, "views/team/form_single.p2", ctx)
@@ -553,12 +570,19 @@ func (m *Module) uiViewEditForm(w http.ResponseWriter, r *http.Request) {
 
 func (m *Module) uiViewUpsert(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
+	role, ok := ParseParticipationRole(r.FormValue("team_role"))
+	if !ok {
+		// An unknown role can only come from a doctored form; clamp to
+		// Standard rather than refusing the whole edit.
+		slog.Warn("Ignoring unknown participation role", "role", r.FormValue("team_role"))
+	}
 	t := Team{
 		ID:         m.ws.StrToUint(chi.URLParam(r, "id")),
 		Name:       r.FormValue("team_name"),
 		Number:     int(m.ws.StrToUint(r.FormValue("team_number"))),
 		DivisionID: m.ws.StrToUint(r.FormValue("team_division")),
 		RegionID:   m.ws.StrToUint(r.FormValue("team_region")),
+		Role:       role,
 		Disabled:   r.FormValue("team_disabled") != "",
 	}
 
