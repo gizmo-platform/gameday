@@ -6,6 +6,8 @@ iterations: 5000000
 restarts: 1
 seed: 24301
 cost: 6000
+consecutive_slots: 4
+worst_field_spread: 0
 grid:
   - [4, 5, 0, 7, 6, 3, 2, 1]
   - [4, 0, 6, 7, 5, 2, 3, 1]

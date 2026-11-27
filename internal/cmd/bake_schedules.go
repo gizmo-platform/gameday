@@ -220,9 +220,10 @@ func bakeSchedulesCmdRun(c *cobra.Command, _ []string) error {
 				if baked.ActivePositions > 0 {
 					degradedNote = fmt.Sprintf(" active-positions=%d", baked.ActivePositions)
 				}
-				report("[%d/%d] %s cost=%d closest-replay=%d competitor-diversity=%d location-diversity=%d%s\n",
+				report("[%d/%d] %s cost=%d closest-replay=%d competitor-diversity=%d location-diversity=%d consecutive-slots=%d field-spread=%d%s\n",
 					n, len(shapes), name, baked.Cost,
 					live.ClosestReplay, live.WorstCompetitorDiversity, live.WorstLocationDiversity,
+					live.ConsecutiveSlots, live.WorstFieldSpread,
 					degradedNote)
 			}
 		}()

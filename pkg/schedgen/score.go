@@ -3,6 +3,7 @@ package schedgen
 import (
 	"fmt"
 	"log/slog"
+	"sort"
 )
 
 type teamStats struct {
@@ -12,6 +13,7 @@ type teamStats struct {
 	ClosestReplayRound int
 	PlayedMatches      []int
 	PlayedLocations    map[Location]struct{}
+	PlayedFields       map[int]int
 	OtherTeams         map[int]struct{}
 }
 
@@ -27,6 +29,8 @@ func (s *Schedule) Score() int {
 	s.TeamBestScore = 0
 	s.TeamWorstScore = 0
 	s.TeamAvgScore = 0
+	s.ConsecutiveSlots = 0
+	s.WorstFieldSpread = 0
 
 	ts := make(map[int]*teamStats)
 	width := s.Config.ActiveWidth()
@@ -34,11 +38,21 @@ func (s *Schedule) Score() int {
 		ts[team] = &teamStats{
 			ClosestReplay:   99,
 			PlayedLocations: make(map[Location]struct{}),
+			PlayedFields:    make(map[int]int),
 			OtherTeams:      make(map[int]struct{}),
 		}
 	}
+	fieldsSeen := make(map[int]struct{})
+	// The widest round decides whether consecutive slots mean anything:
+	// a schedule that runs one wave per round puts every team in the
+	// very next slot by construction, so the count would describe the
+	// shape rather than any choice the scheduler made.
+	widestRound := 0
 
 	for roundID, round := range s.Rounds {
+		if len(round.Matches) > widestRound {
+			widestRound = len(round.Matches)
+		}
 		for matchNum, match := range round.Matches {
 			matchNum = matchNum + roundID*len(round.Matches)
 			// Iterate placements directly: with a narrowed match width
@@ -53,6 +67,8 @@ func (s *Schedule) Score() int {
 			}
 			for loc, t := range match.Placements {
 				ts[t].PlayedLocations[loc] = struct{}{}
+				ts[t].PlayedFields[loc.Field]++
+				fieldsSeen[loc.Field] = struct{}{}
 				for _, peer := range fieldTeams[loc.Field] {
 					if peer == t {
 						continue
@@ -66,6 +82,9 @@ func (s *Schedule) Score() int {
 	for t := range ts {
 		for i := 1; i < len(ts[t].PlayedMatches); i++ {
 			delta := (ts[t].PlayedMatches[i] - ts[t].PlayedMatches[i-1])
+			if delta == 1 && widestRound > 1 {
+				s.ConsecutiveSlots++
+			}
 			if ts[t].ClosestReplay > delta {
 				ts[t].ClosestReplay = delta
 				ts[t].LastMatch = ts[t].PlayedMatches[i-1]
@@ -74,6 +93,15 @@ func (s *Schedule) Score() int {
 			}
 		}
 	}
+
+	// Field spread is measured across every field the schedule uses, so
+	// a team that never leaves one field reports its full match count
+	// rather than zero.
+	fields := make([]int, 0, len(fieldsSeen))
+	for f := range fieldsSeen {
+		fields = append(fields, f)
+	}
+	sort.Ints(fields)
 
 	for t := range s.Config.Teams {
 		tsc := ts[t].Score()
@@ -105,6 +133,22 @@ func (s *Schedule) Score() int {
 
 		if s.WorstCompetitorDiversity > len(ts[t].OtherTeams) {
 			s.WorstCompetitorDiversity = len(ts[t].OtherTeams)
+		}
+
+		if len(fields) > 1 {
+			lo, hi := 0, 0
+			for i, f := range fields {
+				n := ts[t].PlayedFields[f]
+				if i == 0 || n < lo {
+					lo = n
+				}
+				if n > hi {
+					hi = n
+				}
+			}
+			if hi-lo > s.WorstFieldSpread {
+				s.WorstFieldSpread = hi - lo
+			}
 		}
 	}
 	total := s.TeamAvgScore

@@ -209,17 +209,44 @@ func annealBest(c Config, opts AnnealOptions) (*Schedule, int, error) {
 	return s, bestCost, nil
 }
 
-// Cost weights for the annealer's objective, chosen so that a unit of
-// shortfall in the least-served team's replay distance outweighs a
-// unit of opponent shortfall, which in turn outweighs location
-// spread. The values were tuned against measured schedules from 8 to
-// 100 teams: opponent diversity reaches its theoretical optimum and
-// minimum replay distance roughly doubles versus random seeding.
+// Cost weights for the annealer's objective, chosen so that the two
+// fairness floors (a team's pit time between matches, and an even
+// split of matches across the fields) outrank everything else, and a
+// unit of shortfall in the least-served team's replay distance
+// outweighs a unit of opponent shortfall, which in turn outweighs
+// location spread. The values were tuned against measured schedules
+// from 8 to 100 teams: opponent diversity reaches its theoretical
+// optimum and minimum replay distance roughly doubles versus random
+// seeding, while no team is left playing back-to-back or stranded on a
+// single field.
 const (
 	costReplayWeight   = 200
 	costRematchWeight  = 1200
 	costLocationWeight = 50
+	// costBackToBackWeight charges a team whose next match lands
+	// before it has had minMatchGap slots to pit. It sits far above
+	// the opponent term on purpose: at the old weights a single
+	// avoided rematch (1200) was worth more than creating a
+	// back-to-back (a 1000 increment), so the search bought
+	// back-to-back play whenever it could.
+	costBackToBackWeight = 30000
+	// costFieldWeight charges a team whose matches are unevenly split
+	// across the fields, quadratically in the imbalance so the
+	// most-affected teams dominate. The location term cannot stand in
+	// for it: it counts (field, position) seats, so spending every
+	// match on one field cost barely more than rotating within it.
+	// It sits above the opponent term so a team is never parked on one
+	// field to collect a rematch, and below the pit-time floor because
+	// a team stranded on one field still has to be pulled off it in
+	// time to pit.
+	costFieldWeight = 20000
 )
+
+// minMatchGap is the number of match slots that must separate a team's
+// consecutive appearances for the team to have time to pit between
+// matches. A gap of one means the team plays the very next match, with
+// only the between-match turnaround to work in.
+const minMatchGap = 2
 
 // annealer holds the search state for one schedule shape.
 //
@@ -247,6 +274,7 @@ type annealer struct {
 	pairSeen    []int32 // v*v, stamp of first sighting this evaluation
 	distinctOpp []int32 // v, distinct opponents per evaluation
 	usage       []int   // v*slots, per-team location usage
+	fieldUse    []int   // v*Fields, per-team matches per field
 }
 
 func newAnnealer(c Config, opts AnnealOptions, seed int64) *annealer {
@@ -279,7 +307,27 @@ func newAnnealer(c Config, opts AnnealOptions, seed int64) *annealer {
 	a.pairSeen = make([]int32, v*v)
 	a.distinctOpp = make([]int32, v)
 	a.usage = make([]int, v*a.slots)
+	a.fieldUse = make([]int, v*c.Fields)
 	return a
+}
+
+// gapFloor returns the number of slots of separation enforced between
+// a team's consecutive appearances, or zero when the shape cannot
+// honor one.
+//
+// A team's gap between two rounds is waves plus the wave it moves to
+// minus the wave it came from, so holding the gap at minMatchGap
+// requires never dropping more than waves-minMatchGap waves. Once a
+// round has fewer than minMatchGap+1 waves the only way to never drop
+// is to stay in one wave, which pins every team to one field for the
+// whole schedule (the very defect the fairness terms exist to remove).
+// In that case the floor is dropped and the replay term keeps working
+// on spacing as best it can.
+func (a *annealer) gapFloor() int {
+	if a.waves < minMatchGap+1 {
+		return 0
+	}
+	return minMatchGap
 }
 
 // setPerm installs entity e at (round, slot), keeping the inverse
@@ -401,8 +449,12 @@ func (a *annealer) cost() int {
 	c := 0
 
 	// Replay distance: penalize every consecutive pair of appearances
-	// closer than one full round of matches, per team.
+	// closer than one full round of matches, per team. A pair landing
+	// closer than the back-to-back floor is charged again for it: the
+	// round-spacing term alone values a back-to-back at a fraction of
+	// an avoided rematch, so the search used to buy them.
 	if len(a.perm) > 1 {
+		floor := a.gapFloor()
 		for t := 0; t < v; t++ {
 			prev := -1
 			for r := range a.perm {
@@ -414,6 +466,9 @@ func (a *annealer) cost() int {
 				if prev >= 0 {
 					if d := waves - (m - prev); d > 0 {
 						c += costReplayWeight * d * d
+					}
+					if floor > 0 && m-prev < floor {
+						c += costBackToBackWeight
 					}
 				}
 				prev = m
@@ -471,17 +526,45 @@ func (a *annealer) cost() int {
 	for i := range a.usage {
 		a.usage[i] = 0
 	}
+	for i := range a.fieldUse {
+		a.fieldUse[i] = 0
+	}
 	for r := range a.perm {
 		for t := 0; t < v; t++ {
 			slot := a.inv[r][t]
 			if slot < 0 {
 				continue
 			}
-			a.usage[t*a.slots+slot%a.slots]++
+			seat := slot % a.slots
+			a.usage[t*a.slots+seat]++
+			a.fieldUse[t*a.cfg.Fields+seat/a.width]++
 		}
 	}
 	for _, u := range a.usage {
 		c += costLocationWeight * u * u
+	}
+
+	// Field balance: every team plays an even share of its matches on
+	// each field. Charged on the spread between the team's busiest and
+	// quietest field instead of on deviation from a target, so a round
+	// count that does not divide evenly across fields is not punished
+	// for the remainder, and a one-field event scores zero by
+	// construction.
+	if a.cfg.Fields > 1 {
+		for t := 0; t < v; t++ {
+			base := t * a.cfg.Fields
+			lo, hi := a.fieldUse[base], a.fieldUse[base]
+			for f := 1; f < a.cfg.Fields; f++ {
+				if u := a.fieldUse[base+f]; u < lo {
+					lo = u
+				} else if u > hi {
+					hi = u
+				}
+			}
+			if s := hi - lo; s > 1 {
+				c += costFieldWeight * (s - 1) * (s - 1)
+			}
+		}
 	}
 
 	return c

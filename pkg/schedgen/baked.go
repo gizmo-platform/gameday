@@ -61,6 +61,20 @@ type BakedSchedule struct {
 	Seed       int64 `yaml:"seed,omitempty"`
 	Cost       int   `yaml:"cost,omitempty"`
 
+	// Fairness the design delivers, measured at its full round cap
+	// and recorded so a reviewer can see what a shape gives teams
+	// without materializing it. Both are invariant under team
+	// relabeling, so they describe the design an event receives.
+	// ConsecutiveSlots is how often a team's next match is the very
+	// next slot, and WorstFieldSpread is the widest gap between the
+	// busiest and quietest field any team plays on. Zero is the goal
+	// for both. Neither is omitempty: an artifact that was baked once
+	// the fairness objective existed says so by carrying both keys,
+	// which is how a clean design is told apart from one baked before
+	// these terms existed.
+	ConsecutiveSlots int `yaml:"consecutive_slots"`
+	WorstFieldSpread int `yaml:"worst_field_spread"`
+
 	Grid [][]int `yaml:"grid"`
 }
 
@@ -141,16 +155,19 @@ func (b *BakedSchedule) Marshal() ([]byte, error) {
 		return nil, err
 	}
 	meta := struct {
-		Teams           int   `yaml:"teams"`
-		Fields          int   `yaml:"fields"`
-		Positions       int   `yaml:"positions"`
-		ActivePositions int   `yaml:"active_positions,omitempty"`
-		Rounds          int   `yaml:"rounds"`
-		Iterations      int   `yaml:"iterations,omitempty"`
-		Restarts        int   `yaml:"restarts,omitempty"`
-		Seed            int64 `yaml:"seed,omitempty"`
-		Cost            int   `yaml:"cost,omitempty"`
-	}{b.Teams, b.Fields, b.Positions, b.ActivePositions, b.Rounds, b.Iterations, b.Restarts, b.Seed, b.Cost}
+		Teams            int   `yaml:"teams"`
+		Fields           int   `yaml:"fields"`
+		Positions        int   `yaml:"positions"`
+		ActivePositions  int   `yaml:"active_positions,omitempty"`
+		Rounds           int   `yaml:"rounds"`
+		Iterations       int   `yaml:"iterations,omitempty"`
+		Restarts         int   `yaml:"restarts,omitempty"`
+		Seed             int64 `yaml:"seed,omitempty"`
+		Cost             int   `yaml:"cost,omitempty"`
+		ConsecutiveSlots int   `yaml:"consecutive_slots"`
+		WorstFieldSpread int   `yaml:"worst_field_spread"`
+	}{b.Teams, b.Fields, b.Positions, b.ActivePositions, b.Rounds, b.Iterations, b.Restarts, b.Seed, b.Cost,
+		b.ConsecutiveSlots, b.WorstFieldSpread}
 
 	out, err := yaml.Marshal(meta)
 	if err != nil {
@@ -413,6 +430,10 @@ func BakeSchedule(c Config, opts AnnealOptions) (*BakedSchedule, error) {
 	if err := s.Validate(); err != nil {
 		return nil, fmt.Errorf("annealed schedule failed validation: %w", err)
 	}
+	// Score the design the way the preview page scores a live
+	// schedule, so the header records the fairness an event actually
+	// gets rather than only the search's internal cost.
+	s.Score()
 
 	slots := c.Fields * c.ActiveWidth()
 	waves := (c.Teams + slots - 1) / slots
@@ -420,15 +441,17 @@ func BakeSchedule(c Config, opts AnnealOptions) (*BakedSchedule, error) {
 	width := c.ActiveWidth()
 
 	b := &BakedSchedule{
-		Teams:      c.Teams,
-		Fields:     c.Fields,
-		Positions:  c.Positions,
-		Rounds:     len(s.Rounds),
-		Iterations: opts.Iterations,
-		Restarts:   opts.Restarts,
-		Seed:       opts.Seed,
-		Cost:       e,
-		Grid:       make([][]int, 0, len(s.Rounds)),
+		Teams:            c.Teams,
+		Fields:           c.Fields,
+		Positions:        c.Positions,
+		Rounds:           len(s.Rounds),
+		Iterations:       opts.Iterations,
+		Restarts:         opts.Restarts,
+		Seed:             opts.Seed,
+		Cost:             e,
+		ConsecutiveSlots: s.ConsecutiveSlots,
+		WorstFieldSpread: s.WorstFieldSpread,
+		Grid:             make([][]int, 0, len(s.Rounds)),
 	}
 	if width < c.Positions {
 		b.ActivePositions = width

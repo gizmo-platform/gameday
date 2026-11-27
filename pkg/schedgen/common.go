@@ -156,6 +156,19 @@ type Schedule struct {
 	WorstLocationDiversity   int
 	WorstCompetitorDiversity int
 
+	// ConsecutiveSlots counts how often any team's next match lands in
+	// the match slot right after its previous one, which leaves the
+	// team no time to pit between matches. Zero is the goal, and it is
+	// the first thing teams notice.
+	ConsecutiveSlots int
+
+	// WorstFieldSpread is the widest gap, over all teams, between the
+	// busiest and the quietest field a team plays on. Zero or one means
+	// every team plays an even share of its matches on every field the
+	// schedule uses; a value near the round count means some team
+	// barely ever leaves one field.
+	WorstFieldSpread int
+
 	// RoundsDynamic is true when the scheduler ignores Config.Rounds
 	// and computes rounds dynamically (e.g. BIBD).
 	RoundsDynamic bool

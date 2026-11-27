@@ -64,6 +64,19 @@
           <td>{{ schedule.WorstCompetitorDiversity }}</td>
         </tr>
       </table>
+      <table class="table">
+        <tr>
+          <th colspan="2">Fairness</th>
+        </tr>
+        <tr>
+          <td>Matches Back-To-Back</td>
+          <td>{{ schedule.ConsecutiveSlots }}</td>
+        </tr>
+        <tr>
+          <td>Worst Field Split</td>
+          <td>{{ schedule.WorstFieldSpread }}</td>
+        </tr>
+      </table>
     </div>
     <div class="is-flex is-justify-content-center">
       <div>
