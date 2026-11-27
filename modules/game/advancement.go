@@ -233,14 +233,25 @@ func (m *Module) filterScoreboard(ctx context.Context, selectFrom uint, division
 // the roster minus the blocklist, with the scoreboard pruned the same
 // way, so a filter's cutoff applies to the teams that remain.  Both
 // readiness checks and Apply receive a context built here, so the field
-// a filter is measured against is always the field it runs on.
-func filterContext(teams []team.Team, rowData []RankingRow, excluded map[uint]struct{}) AdvancementFilterContext {
+// a filter is measured against is always the field it runs on.  When
+// division names a division, Remaining (and therefore Pool()) is
+// further restricted to that division's teams: a division-aware phase
+// runs one pass per division, and a roster-sourced filter must select
+// and record only the division being scheduled, never re-advance
+// another division's teams or repeat its determinations on every pass.
+// A whole-field pass (an empty division) sees the full roster; this is
+// also how readiness is measured.
+func filterContext(teams []team.Team, rowData []RankingRow, excluded map[uint]struct{}, division string) AdvancementFilterContext {
 	roster := makeRoster(teams)
 	remaining := make(map[uint]team.Team, len(roster))
 	for id, t := range roster {
-		if _, blocked := excluded[id]; !blocked {
-			remaining[id] = t
+		if _, blocked := excluded[id]; blocked {
+			continue
 		}
+		if division != "" && t.Division.Name != division {
+			continue
+		}
+		remaining[id] = t
 	}
 	board := make([]RankingRow, 0, len(rowData))
 	for _, row := range rowData {
@@ -310,7 +321,7 @@ func (m *Module) runAdvancementFilters(ctx context.Context, phase GamePhase, pha
 		// The field the filter sees is the roster minus the
 		// blocklist, so a cutoff applies to the teams that remain
 		// rather than to the whole field.
-		sctx := filterContext(teams, rowData, excluded)
+		sctx := filterContext(teams, rowData, excluded, division)
 
 		if filter.Mode == GamePhaseAdvancementFilterModeExclude {
 			// An exclude filter removes teams.  Run it against a
@@ -489,7 +500,7 @@ func (m *Module) phaseSchedulable(ctx context.Context, phase GamePhase, phases [
 		if err != nil {
 			return verdict, err
 		}
-		sctx := filterContext(teams, rowData, nil)
+		sctx := filterContext(teams, rowData, nil, "")
 		ok, reason, err := filterCanRun(ctx, f, &sctx)
 		if err != nil {
 			slog.Error("Advancement filter readiness check failed",
