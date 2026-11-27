@@ -122,10 +122,10 @@ func TestSelectTeamsPageDivisionsNoDuplicateRows(t *testing.T) {
 	seedDivisionTeams(t, d, region, 940, "Gamma", 1)
 
 	phase := createPhase(t, d, GamePhase{
-		Name:            "showcase",
-		ScheduleType:    "RandomSeeding",
-		ScoreSummation:  "Total",
-		DivisionAware:   true,
+		Name:           "showcase",
+		ScheduleType:   "RandomSeeding",
+		ScoreSummation: "Total",
+		DivisionAware:  true,
 	})
 	createGateFilter(t, d, GamePhaseAdvancementFilter{
 		GamePhaseID: phase.ID,

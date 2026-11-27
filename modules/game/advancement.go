@@ -234,21 +234,18 @@ func (m *Module) filterScoreboard(ctx context.Context, selectFrom uint, division
 // way, so a filter's cutoff applies to the teams that remain.  Both
 // readiness checks and Apply receive a context built here, so the field
 // a filter is measured against is always the field it runs on.  When
-// division names a division, Remaining (and therefore Pool()) is
-// further restricted to that division's teams: a division-aware phase
-// runs one pass per division, and a roster-sourced filter must select
-// and record only the division being scheduled, never re-advance
+// division names a division, Roster (and therefore Remaining and
+// Pool()) is restricted to that division's teams: a division-aware
+// phase runs one pass per division, and a roster-sourced filter must
+// select and record only the division being scheduled, never re-advance
 // another division's teams or repeat its determinations on every pass.
 // A whole-field pass (an empty division) sees the full roster; this is
 // also how readiness is measured.
 func filterContext(teams []team.Team, rowData []RankingRow, excluded map[uint]struct{}, division string) AdvancementFilterContext {
-	roster := makeRoster(teams)
+	roster := makeRoster(rosterForDivision(teams, division))
 	remaining := make(map[uint]team.Team, len(roster))
 	for id, t := range roster {
 		if _, blocked := excluded[id]; blocked {
-			continue
-		}
-		if division != "" && t.Division.Name != division {
 			continue
 		}
 		remaining[id] = t
@@ -291,7 +288,7 @@ func (m *Module) runAdvancementFilters(ctx context.Context, phase GamePhase, pha
 	excluded := make(map[uint]struct{})
 	wctx := WhenContext{
 		Phases:   phaseStates(phases, phaseComplete),
-		Roster:   makeRoster(teams),
+		Roster:   makeRoster(rosterForDivision(teams, division)),
 		Division: division,
 	}
 	for _, filter := range phase.AdvancementFilters {
@@ -372,7 +369,7 @@ func (m *Module) filterWhenSatisfied(ctx context.Context, phases []GamePhase, ph
 	}
 	wctx := WhenContext{
 		Phases:     phaseStates(phases, phaseComplete),
-		Roster:     makeRoster(teams),
+		Roster:     makeRoster(rosterForDivision(teams, division)),
 		Scoreboard: scoreboard,
 		Division:   division,
 	}

@@ -197,7 +197,7 @@ The expression is evaluated against a context with four top-level variables:
 | Variable | Value |
 |----------|-------|
 | `Phases` | The phase list in authored order, **zero-indexed** (`Phases[0]` is the first phase). Each entry exposes `ID`, `Name`, `Active`, `Frozen`, and `Complete` (true when the phase has at least one placement and every placement is in a terminal state: `Complete`, `NoShow`, or `Disqualified`). |
-| `Roster` | The full team roster, a map keyed by team ID. Note the expr interpreter cannot index a map with an integer literal (`Roster[1]` fails) or pass a map to `count()`; use `len(Roster)` for the roster size instead. |
+| `Roster` | The team roster, a map keyed by team ID. On a **division-aware** phase the expression runs once per division, and `Roster` holds only that division's teams on each pass, so `len(Roster)` answers for the division being scheduled; whole-field passes (including non-division-aware phases) see every enabled team. Note the expr interpreter cannot index a map with an integer literal (`Roster[1]` fails) or pass a map to `count()`; use `len(Roster)` for the roster size instead. |
 | `Scoreboard` | The ranked scoreboard rows, in rank order. Sourced from the phase named by this phase's **first advancement filter's `SelectFrom`**; if there is no filter (or it reads the full roster, `SelectFrom: 0`), the **active phase's** scoreboard is used, and if no phase is active the list is empty. Each row exposes `Team` (a team record with `Name`, `Number`, ...), `TeamID`, `Rank`, `Average`, `Mulligan`, `Total`, `Score`, `Max`, `Min`, and `Count`. |
 | `Division` | The name of the division being evaluated; the empty string for the whole field. |
 

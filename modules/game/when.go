@@ -27,10 +27,12 @@ type WhenPhaseState struct {
 
 // WhenContext is the value handed to expr.Run when evaluating a phase
 // When expression.  Phases is the positional phase list, Roster is the
-// full team roster keyed by team ID, Scoreboard is the scoreboard of
-// the phase referenced by this phase's first advancement filter (or of
-// the active phase when there are none), and Division is the division
-// being evaluated (empty string for the whole field).
+// team roster keyed by team ID (the whole field's roster on a
+// whole-field pass, only that division's teams on a division pass),
+// Scoreboard is the scoreboard of the phase referenced by this phase's
+// first advancement filter (or of the active phase when there are
+// none), and Division is the division being evaluated (empty string
+// for the whole field).
 type WhenContext struct {
 	Phases     []WhenPhaseState
 	Roster     map[uint]team.Team
@@ -135,7 +137,7 @@ func (m *Module) whenSuppressed(ctx context.Context, phase GamePhase, phases []G
 
 	wctx := WhenContext{
 		Phases:     phaseStates(phases, phaseComplete),
-		Roster:     makeRoster(teams),
+		Roster:     makeRoster(rosterForDivision(teams, division)),
 		Scoreboard: scoreboard,
 		Division:   division,
 	}
@@ -157,6 +159,24 @@ func phaseStates(phases []GamePhase, phaseComplete map[uint]bool) []WhenPhaseSta
 		})
 	}
 	return phaseStates
+}
+
+// rosterForDivision returns the teams visible to expressions for one
+// evaluation: the full roster for a whole-field pass (an empty
+// division), or only that division's teams on a division pass.  It
+// makes len(Roster) in a Suppress, When, or SliceExpr expression answer
+// for the division being scheduled on a division-aware phase.
+func rosterForDivision(teams []team.Team, division string) []team.Team {
+	if division == "" {
+		return teams
+	}
+	out := make([]team.Team, 0, len(teams))
+	for _, t := range teams {
+		if t.Division.Name == division {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // makeRoster builds the Roster map exposed to When expressions from a

@@ -79,9 +79,12 @@ func filterCanRun(ctx context.Context, f AdvancementFilter, sctx *AdvancementFil
 // to a filter that is changed during the course of running
 // advancement.  This structure supplies the roster, the scoreboard,
 // and any filter configuration.  The candidates map is blank until a
-// filter adds a team to the list.  Roster is always the full enabled
-// roster, so len(Roster) in a slicing expression means the same thing
-// as it does in a When or Suppress expression.  Remaining is the
+// filter adds a team to the list.  Roster is the enabled roster for
+// the field being scheduled: the whole field's roster on a whole-field
+// pass, or that division's teams on a division pass of a
+// division-aware phase, so len(Roster) in a slicing expression means
+// the same thing as it does in a When or Suppress expression.
+// Remaining is the
 // roster with any teams blocked by an earlier exclude filter removed,
 // and the Scoreboard is filtered the same way, so a filter's cutoff
 // applies to the teams that remain.  Scoreboard is empty for
