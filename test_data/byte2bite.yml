@@ -42,8 +42,8 @@ Game:
       ScoreSummation: Total
       ScheduleType: OneShot
       TieBreaker: BESTUnifiedTieBreaker
-      Suppress: "len(Roster) < 8"
-      SuppressMsg: "Fewer than 8 teams: no wildcard round"
+      Suppress: "len(Roster) <= 8"
+      SuppressMsg: "Eight or fewer teams: no wildcard round"
       AdvancementFilters:
         - Rule: IgnoreSemifinalAdvancement
           Filter: ScoreboardRanking
@@ -65,13 +65,12 @@ Game:
           Filter: ScoreboardRanking
           Mode: include
           SelectFrom: 1
-          SliceExpr: "len(Roster)>32 ? 14 : 7"
+          SliceExpr: "len(Roster)>32 ? 14 : (len(Roster)<=8 ? len(Roster) : 7)"
         - Rule: WildcardWinner
           Filter: ScoreboardRanking
           Mode: include
           SelectFrom: 2
           SliceExpr: "len(Roster)>32 ? 2 : 1"
-          When: "len(Roster) >= 8"
     - Name: Finals
       ID: 4
       Role: Final

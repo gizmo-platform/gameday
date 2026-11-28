@@ -158,6 +158,39 @@ func TestByte2BiteSmallEvent(t *testing.T) {
 	}
 }
 
+// TestByte2BiteEightTeamBoundary verifies that with exactly 8 teams the
+// Wildcard is suppressed (its top-7 exclusion would leave a one-team
+// round) and the Semifinals take all 8 directly from Seeding.
+func TestByte2BiteEightTeamBoundary(t *testing.T) {
+	m, d := loadByte2Bite(t)
+	ctx := context.Background()
+	teams := seedTeams(t, d, 8)
+	playPhase(t, d, 1, teams)
+
+	phases, complete := byte2biteState(t, m)
+	wildcard, semis := phases[1], phases[2]
+
+	suppressed, err := m.whenSuppressed(ctx, wildcard, phases, complete, teams, "")
+	if err != nil {
+		t.Fatalf("whenSuppressed: %v", err)
+	}
+	if !suppressed {
+		t.Error("Wildcard not suppressed with 8 teams")
+	}
+
+	verdict, err := m.phaseSchedulable(ctx, semis, phases, complete, teams)
+	if err != nil {
+		t.Fatalf("phaseSchedulable: %v", err)
+	}
+	if !verdict.CanRun {
+		t.Errorf("Semifinals not schedulable with 8 teams and no Wildcard: %v", verdict.Reasons)
+	}
+
+	if got := advancingTeams(t, m, semis, phases, complete, teams); len(got) != 8 {
+		t.Errorf("Semifinals advance %d teams, want 8", len(got))
+	}
+}
+
 // TestByte2BiteMidEvent verifies that with 10 teams the Wildcard runs
 // with the 3 non-top-7 teams and the Semifinals take exactly 8 once the
 // Wildcard is complete.
