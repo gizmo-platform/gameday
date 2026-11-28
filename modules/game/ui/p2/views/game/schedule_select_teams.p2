@@ -14,6 +14,18 @@
       exactly why you are overriding automatic values.
     </div>
 
+    {% if suppressedSources | length > 0 %}
+    <div class="notification is-info is-light">
+      <p>Some advancement rules had nothing to offer because the
+        phase they read from is suppressed:</p>
+      <ul>
+        {% for note in suppressedSources %}
+        <li>{{ note }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
     <table class="table">
       <thead>
         <tr>

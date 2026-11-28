@@ -263,6 +263,69 @@ func filterContext(teams []team.Team, rowData []RankingRow, excluded map[uint]st
 	}
 }
 
+// sourceSuppressed reports whether the source phase a filter reads from
+// (named by selectFrom) is itself suppressed for one division, together
+// with the suppression message configured on that source phase.  A
+// roster-sourced filter (a selectFrom of 0), a source that is not in the
+// phase list, and a source with no Suppress expression are never
+// suppressed.  The source's Suppress expression is evaluated for the
+// same division as the pass asking: the division pass sees the source's
+// board pruned to that division, so the suppression verdict the filter
+// acts on is measured against the same field it would read.  Errors are
+// propagated: a suppression that cannot be measured is not a
+// suppression that can be ignored.
+func (m *Module) sourceSuppressed(ctx context.Context, phases []GamePhase, phaseComplete map[uint]bool, teams []team.Team, division string, selectFrom uint) (bool, string, error) {
+	if selectFrom == 0 {
+		return false, "", nil
+	}
+	var src *GamePhase
+	for i := range phases {
+		if phases[i].ID == selectFrom {
+			src = &phases[i]
+			break
+		}
+	}
+	if src == nil || src.Suppress == "" {
+		return false, "", nil
+	}
+	suppressed, err := m.whenSuppressed(ctx, *src, phases, phaseComplete, teams, division)
+	if err != nil {
+		return false, "", err
+	}
+	if !suppressed {
+		return false, "", nil
+	}
+	return true, src.SuppressMsg, nil
+}
+
+// suppressedFilterSources reports which of a phase's filter sources are
+// suppressed for one division.  The returned map is keyed by source
+// phase ID and contains only the suppressed ones, with the source's
+// configured suppression message as the value.  runAdvancementFilters
+// uses it to skip the filters that read from a suppressed source; the
+// schedule UI uses it to say so on the select-teams page.
+func (m *Module) suppressedFilterSources(ctx context.Context, phase GamePhase, phases []GamePhase, phaseComplete map[uint]bool, teams []team.Team, division string) (map[uint]string, error) {
+	out := map[uint]string{}
+	seen := map[uint]struct{}{}
+	for _, filter := range phase.AdvancementFilters {
+		if filter.SelectFrom == 0 {
+			continue
+		}
+		if _, done := seen[filter.SelectFrom]; done {
+			continue
+		}
+		seen[filter.SelectFrom] = struct{}{}
+		suppressed, msg, err := m.sourceSuppressed(ctx, phases, phaseComplete, teams, division, filter.SelectFrom)
+		if err != nil {
+			return nil, err
+		}
+		if suppressed {
+			out[filter.SelectFrom] = msg
+		}
+	}
+	return out, nil
+}
+
 // runAdvancementFilters applies every advancement filter configured on
 // a phase for a single division.  The filters run in order against a
 // single shared candidate pool: an include filter adds the teams it
@@ -276,8 +339,12 @@ func filterContext(teams []team.Team, rowData []RankingRow, excluded map[uint]st
 // referenced phase is loaded.  A filter with a When condition is
 // evaluated against the same context as a phase When expression (with
 // the filter's own raw scoreboard) and is skipped entirely when it
-// evaluates to false.  The remaining candidates and the accumulated
-// determinations are returned.
+// evaluates to false.  A filter whose source phase is suppressed for
+// this division is skipped entirely as well: a suppressed phase
+// advances nobody, so reading from it would contribute nothing — and
+// the skip also means an author no longer has to mirror the source's
+// Suppress condition into a When on every consumer filter.  The
+// remaining candidates and the accumulated determinations are returned.
 func (m *Module) runAdvancementFilters(ctx context.Context, phase GamePhase, phases []GamePhase, phaseComplete map[uint]bool, division string, teams []team.Team) (map[uint]struct{}, []AdvancementDeterminationResult, error) {
 	determinations := []AdvancementDeterminationResult{}
 	// candidates is the shared pool of teams advanced so far; include
@@ -286,6 +353,11 @@ func (m *Module) runAdvancementFilters(ctx context.Context, phase GamePhase, pha
 	// filter and must never be re-advanced.
 	candidates := make(map[uint]team.Team)
 	excluded := make(map[uint]struct{})
+	suppressedSrc, err := m.suppressedFilterSources(ctx, phase, phases, phaseComplete, teams, division)
+	if err != nil {
+		slog.Error("Error evaluating filter source suppression", "phase", phase.Name, "error", err)
+		return nil, nil, err
+	}
 	wctx := WhenContext{
 		Phases:   phaseStates(phases, phaseComplete),
 		Roster:   makeRoster(rosterForDivision(teams, division)),
@@ -306,6 +378,14 @@ func (m *Module) runAdvancementFilters(ctx context.Context, phase GamePhase, pha
 		}
 		if !satisfied {
 			slog.Debug("Skipping advancement filter (When not satisfied)", "filter", filter)
+			continue
+		}
+		if msg, ok := suppressedSrc[filter.SelectFrom]; ok {
+			slog.Debug("Skipping advancement filter (source phase suppressed)",
+				"filter", filter,
+				"source_id", filter.SelectFrom,
+				"reason", msg,
+			)
 			continue
 		}
 
@@ -397,10 +477,12 @@ func (r *AdvancementReadiness) block(reason string) {
 // no such requirement), and — when the filter implements
 // AdvancementFilterReadiness — its own data present and usable.  A
 // filter whose When condition evaluates to false is skipped by
-// runAdvancementFilters, so it never blocks; for a division-aware
-// phase the filter only counts as needed when its When condition is
-// true for at least one configured division.  A phase with no filters
-// is schedulable.
+// runAdvancementFilters, so it never blocks; a filter whose source
+// phase is suppressed is skipped for the same reason (derived source
+// suppression) and likewise never blocks.  For a division-aware phase
+// a filter only counts as needed when at least one division answers
+// "it runs": false When or a suppressed source per division follows
+// the per-division skip.  A phase with no filters is schedulable.
 //
 // All blockers are collected, not just the first, so the operator sees
 // every unmet generation parameter at once.  A readiness check that
@@ -429,37 +511,48 @@ func (m *Module) phaseSchedulable(ctx context.Context, phase GamePhase, phases [
 
 	for _, filter := range filterRows {
 		// Determine whether this filter is required at all right
-		// now.  A filter gated by a When condition that is false is
-		// skipped by runAdvancementFilters, so it must not keep the
-		// phase from being scheduled.
-		required := true
-		if filter.When != "" {
-			divisions := []string{""}
-			if phase.DivisionAware {
-				divisions, err = m.whenDivisions(ctx, phase)
+		// now.  runAdvancementFilters skips a filter whose When
+		// condition is false and, by derived source suppression, a
+		// filter reading from a suppressed phase, so neither may
+		// keep the phase from being scheduled.  Both questions are
+		// answered per division, matching the per-division skip:
+		// the filter is required when it would run for at least
+		// one division.
+		divisions := []string{""}
+		if phase.DivisionAware {
+			divisions, err = m.whenDivisions(ctx, phase)
+			if err != nil {
+				return verdict, err
+			}
+		}
+		required := false
+		for _, division := range divisions {
+			runs := true
+			if filter.When != "" {
+				runs, err = m.filterWhenSatisfied(ctx, phases, phaseComplete, teams, filter, division)
 				if err != nil {
 					return verdict, err
 				}
 			}
-			required = false
-			for _, division := range divisions {
-				runs, err := m.filterWhenSatisfied(ctx, phases, phaseComplete, teams, filter, division)
+			if runs {
+				suppressed, _, err := m.sourceSuppressed(ctx, phases, phaseComplete, teams, division, filter.SelectFrom)
 				if err != nil {
 					return verdict, err
 				}
-				if runs {
-					required = true
-					break
-				}
+				runs = !suppressed
 			}
-			if !required {
-				slog.Debug("Filter not required (When not satisfied), not blocking schedulability",
-					"phase", phase.Name,
-					"rule", filter.Rule,
-					"source_id", filter.SelectFrom,
-				)
-				continue
+			if runs {
+				required = true
+				break
 			}
+		}
+		if !required {
+			slog.Debug("Filter not required (When not satisfied or source suppressed), not blocking schedulability",
+				"phase", phase.Name,
+				"rule", filter.Rule,
+				"source_id", filter.SelectFrom,
+			)
+			continue
 		}
 
 		if filter.SelectFrom != 0 {

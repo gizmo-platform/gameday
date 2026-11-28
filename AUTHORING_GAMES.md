@@ -158,8 +158,12 @@ A phase can generate its schedule when **both** of these hold:
    roster-shape reason.
 
 Neither requirement applies to a filter whose `When` is `false` (see
-"Conditional filters" in §5): a skipped filter never blocks. A phase with
-no advancement filters inherits the full roster and is always schedulable.
+"Conditional filters" in §5), nor to a filter that reads from a
+**suppressed** phase: a skipped filter never blocks, and the suppression
+skip is derived automatically — a consumer of a suppressible phase needs
+no mirrored `When` to stay schedulable while its source is off (see
+§5, "Routing around a suppressed phase"). A phase with no advancement
+filters inherits the full roster and is always schedulable.
 
 On the phase list, **only the next phase up shows a Generate Schedule
 control** (phases are ordered by their `SelectFrom` dependencies). When
@@ -209,6 +213,13 @@ Behavior:
   server-side, so the suppression cannot be bypassed by posting directly.
 - `SuppressMsg`, when present, is shown as help text on the phase row **while the
   phase is suppressed** — use it to explain why the phase is off.
+- Suppression reaches downstream: an advancement filter whose `SelectFrom`
+  names a suppressed phase is **skipped** exactly like one whose `When` is
+  false — it selects nobody, contributes nothing, and does not make its own
+  phase wait for the suppressed source. This is derived from the source's
+  own `Suppress`; it needs no mirror `When` on the consumer. The
+  select-teams page names any skipped source while it is suppressed, so
+  the skip is visible rather than silent.
 - A **division-aware** phase is evaluated once per configured division name,
   and is suppressed when the condition holds for **any** configured division.
   For example, `Suppress: Division != "Open"` on a division-aware phase is never
@@ -534,8 +545,10 @@ Behavior:
   frozen before the Generate Schedule button is shown (empty or omitted counts
   as `true`; for a division-aware phase, `true` for at least one configured
   division suffices). A filter whose `When` is `false` imposes no such
-  requirement, which is how a phase can route around a suppressed
-  intermediate phase (see below).
+  requirement — and neither does a filter whose source phase is suppressed,
+  because that skip is derived from the source's own `Suppress`, so no
+  mirror `When` is needed just to keep a consumer schedulable (see below).
+  A `When: true` cannot resurrect a filter on a suppressed source.
 
 Examples:
 
@@ -550,10 +563,12 @@ When: true                                   # always (equivalent to omitting)
 
 #### Routing around a suppressed phase
 
-The two `When`/`Suppress` polarities are meant to be used in concert: the
-phase-level `Suppress` suppresses a phase that cannot run, and complementary
-filter-level `When`s let a downstream phase pick up a different source in its
-place.
+Suppression is inherited by the filters that read from it: while a phase
+is suppressed, every filter whose `SelectFrom` names it is skipped, so a
+downstream phase never waits for a source that cannot run. The mirror
+condition is therefore gone — a consumer filter does **not** need a
+`When` re-stating its source's `Suppress`. What remains is the genuine
+routing decision: which source fills in when the suppressed one is off.
 Suppose seeding (ID 1) feeds the semifinals (ID 2), which feed the finals
 (ID 3), and the semifinals generator needs 8 or 16 teams:
 
@@ -570,8 +585,8 @@ Suppose seeding (ID 1) feeds the semifinals (ID 2), which feed the finals
           Filter: ScoreboardRanking
           Mode: include
           SelectFrom: 2                # the normal path, from the semifinals
-          SliceExpr: 4
-          When: len(Roster) >= 8       # runs only when the semifinals run
+          SliceExpr: 4                 # no When needed: skipped while the
+                                       # semifinals are suppressed
         - Rule: Top4FromSeeding
           Filter: ScoreboardRanking
           Mode: include
@@ -580,11 +595,14 @@ Suppose seeding (ID 1) feeds the semifinals (ID 2), which feed the finals
           When: len(Roster) < 8        # runs only when the semifinals are suppressed
 ```
 
-The two filters are complementary: exactly one `When` is true at any time, so
-exactly one of them runs. Because the schedulability check skips filters whose
-`When` is false, the finals stay schedulable with 4 teams: the `SelectFrom: 2`
-filter is ignored instead of demanding that the semifinals phase (suppressed,
-and therefore never complete or frozen) be ready.
+The fallback filter still carries its `When`, because it gates something
+the derived skip cannot know: the fallback must not double-advance while
+the semifinals *are* running. The primary filter needs nothing — with
+the semifinals suppressed it is skipped and the finals stay schedulable
+from the fallback alone; with them running, the finals wait for the
+semifinals as usual. Both filters running would merge two sources into
+one advancing pool, so keep the fallback's `When` the true complement of
+the source's `Suppress`.
 
 ---
 

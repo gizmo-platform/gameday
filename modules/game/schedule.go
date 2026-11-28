@@ -589,6 +589,10 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		}
 
 		determinations := []AdvancementDeterminationResult{}
+		// Operator-facing notes about filters skipped because
+		// the phase they read from is suppressed, so a derived
+		// skip is visible and never mistaken for a bug.
+		suppressedNotes := []string{}
 
 		// Phases and completion states feed the When context for
 		// filter-level When expressions.
@@ -616,9 +620,36 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 				advancingTeams[id] = struct{}{}
 			}
 			determinations = append(determinations, dets...)
+
+			suppressed, err := m.suppressedFilterSources(r.Context(), phase, phases, phaseComplete, teams, division)
+			if err != nil {
+				// Notes are presentation only; the filter run
+				// above already measured the same suppression.
+				slog.Warn("Error building suppressed-source notes", "phase", phase.ID, "division", division, "error", err)
+			}
+			srcIDs := make([]uint, 0, len(suppressed))
+			for srcID := range suppressed {
+				srcIDs = append(srcIDs, srcID)
+			}
+			sort.Slice(srcIDs, func(i, j int) bool { return srcIDs[i] < srcIDs[j] })
+			for _, srcID := range srcIDs {
+				name := fmt.Sprintf("Phase %d", srcID)
+				for _, p := range phases {
+					if p.ID == srcID {
+						name = p.Name
+						break
+					}
+				}
+				if division != "" {
+					suppressedNotes = append(suppressedNotes, fmt.Sprintf("%s is suppressed for %s: %s", name, division, suppressed[srcID]))
+				} else {
+					suppressedNotes = append(suppressedNotes, fmt.Sprintf("%s is suppressed: %s", name, suppressed[srcID]))
+				}
+			}
 		}
 		ctx["advancingTeams"] = advancingTeams
 		ctx["advancementReasons"] = determinations
+		ctx["suppressedSources"] = suppressedNotes
 	}
 	// The override parameter is the operator's escape hatch when the
 	// automatic selection cannot run: it unlocks the team picker so a
