@@ -189,12 +189,12 @@ func TestWhenSuppressed(t *testing.T) {
 
 	byID := map[uint]GamePhase{qualifying.ID: qualifying, finals.ID: finals}
 	cases := []struct {
-		name string
-		phase GamePhase
-		expr string
+		name     string
+		phase    GamePhase
+		expr     string
 		division string
-		want bool
-		wantErr bool
+		want     bool
+		wantErr  bool
 	}{
 		{"empty expression never suppresses", finals, "", "", false, false},
 		{"literal true", finals, "true", "", true, false},
@@ -283,37 +283,72 @@ func TestWhenStates(t *testing.T) {
 }
 
 // TestWhenStatesDivisionAware verifies that a division-aware phase is
-// suppressed when its When expression holds for any configured
-// division.  The team module migration always seeds the "Open"
-// division alongside A and B, so a condition that names a single
-// division holds for exactly one of them.
+// suppressed as a whole only when its condition holds for every
+// configured division.  One division tripping the condition must not
+// hide a round the rest of the field plays, which is what left a phase
+// with no Generate control at all, so the phase stays schedulable and
+// the message simply names the divisions that are out.  The team module
+// migration always seeds the "Open" division alongside A and B, so a
+// condition that names a single division holds for exactly one of them.
 func TestWhenStatesDivisionAware(t *testing.T) {
-	m, d := newTestModule(t)
-	ctx := context.Background()
+	cases := []struct {
+		name       string
+		suppress   string
+		wantActive bool
+		wantMsg    string
+	}{
+		{
+			name:       "one division out keeps the phase schedulable",
+			suppress:   `Division == "A"`,
+			wantActive: true,
+			wantMsg:    "A: division A only",
+		},
+		{
+			name:       "every division out blocks the phase",
+			suppress:   `true`,
+			wantActive: false,
+			wantMsg:    "division A only",
+		},
+		{
+			name:       "no division out is silent",
+			suppress:   `false`,
+			wantActive: true,
+			wantMsg:    "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, d := newTestModule(t)
+			ctx := context.Background()
 
-	if err := d.Create(&team.Division{Name: "A", Static: true, ID: 2}).Error; err != nil {
-		t.Fatalf("create division A: %v", err)
-	}
-	if err := d.Create(&team.Division{Name: "B", Static: true, ID: 3}).Error; err != nil {
-		t.Fatalf("create division B: %v", err)
-	}
+			if err := d.Create(&team.Division{Name: "A", Static: true, ID: 2}).Error; err != nil {
+				t.Fatalf("create division A: %v", err)
+			}
+			if err := d.Create(&team.Division{Name: "B", Static: true, ID: 3}).Error; err != nil {
+				t.Fatalf("create division B: %v", err)
+			}
 
-	if err := d.Create(&GamePhase{Name: "finals", DivisionAware: true, Suppress: "Division == \"A\"", SuppressMsg: "division A only"}).Error; err != nil {
-		t.Fatalf("create finals: %v", err)
-	}
+			if err := d.Create(&GamePhase{Name: "finals", DivisionAware: true, Suppress: tc.suppress, SuppressMsg: "division A only"}).Error; err != nil {
+				t.Fatalf("create finals: %v", err)
+			}
 
-	teams := seedTeams(t, d, 3)
-	phases := whenTestPhases(t, m, ctx)
-	phaseComplete, err := m.phaseCompletionStates(ctx, phases)
-	if err != nil {
-		t.Fatalf("phaseCompletionStates: %v", err)
-	}
+			teams := seedTeams(t, d, 3)
+			phases := whenTestPhases(t, m, ctx)
+			phaseComplete, err := m.phaseCompletionStates(ctx, phases)
+			if err != nil {
+				t.Fatalf("phaseCompletionStates: %v", err)
+			}
 
-	active, _, err := m.whenStates(ctx, phases, phaseComplete, teams)
-	if err != nil {
-		t.Fatalf("whenStates: %v", err)
-	}
-	if active[phases[0].ID] {
-		t.Error("division-aware phase: active = true, want false (suppression condition holds for division A)")
+			active, msgs, err := m.whenStates(ctx, phases, phaseComplete, teams)
+			if err != nil {
+				t.Fatalf("whenStates: %v", err)
+			}
+			if active[phases[0].ID] != tc.wantActive {
+				t.Errorf("active = %v, want %v", active[phases[0].ID], tc.wantActive)
+			}
+			if msgs[phases[0].ID] != tc.wantMsg {
+				t.Errorf("msg = %q, want %q", msgs[phases[0].ID], tc.wantMsg)
+			}
+		})
 	}
 }

@@ -526,7 +526,8 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
-	if m.whenGate(w, r, phase, teams) {
+	blocked, suppression := m.whenGate(w, r, phase, teams)
+	if blocked {
 		return
 	}
 	if m.scheduleGate(w, r, phase, teams) {
@@ -554,9 +555,13 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// A division whose suppression condition holds plays no matches in
+	// this phase, so its teams are not offered for scheduling at all.
+	scheduledTeams := teamsExcludingSuppressedDivisions(teams, suppression)
+
 	ctx := pongo2.Context{
 		"phase":         phase,
-		"teams":         teams,
+		"teams":         scheduledTeams,
 		"manualEnabled": true,
 		"fields":        fields,
 		"positions":     positions,
@@ -565,7 +570,7 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		"scheduledef":   scfg.DefaultRounds(),
 		// Match widths the operator can pin; Automatic (0) lets
 		// the generator choose based on the team count.
-		"widthOptions": widthOptions(len(teams), len(fields), len(positions)),
+		"widthOptions": widthOptions(len(scheduledTeams), len(fields), len(positions)),
 	}
 
 	advancingTeams := make(map[uint]struct{})
@@ -593,6 +598,9 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		// the phase they read from is suppressed, so a derived
 		// skip is visible and never mistaken for a bug.
 		suppressedNotes := []string{}
+		// And about the divisions this phase itself does not run
+		// for, whose teams are therefore not offered at all.
+		suppressedDivisions := []string{}
 
 		// Phases and completion states feed the When context for
 		// filter-level When expressions.
@@ -610,7 +618,15 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		}
 
 		for _, division := range divisionNames {
-			adv, dets, err := m.runAdvancementFilters(r.Context(), phase, phases, phaseComplete, division, teams)
+			if suppression.suppressed(division) {
+				// This division does not play the round, so its teams
+				// must not be offered for scheduling; the rest of the
+				// field still does, which is why the phase as a whole
+				// is not suppressed.
+				suppressedDivisions = append(suppressedDivisions, suppression.noteFor(division))
+				continue
+			}
+			adv, dets, err := m.runAdvancementFilters(r.Context(), phase, phases, phaseComplete, division, scheduledTeams)
 			if err != nil {
 				slog.Error("Error running advancement filters", "phase", phase.ID, "division", division, "error", err)
 				m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
@@ -650,6 +666,7 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		ctx["advancingTeams"] = advancingTeams
 		ctx["advancementReasons"] = determinations
 		ctx["suppressedSources"] = suppressedNotes
+		ctx["suppressedDivisions"] = suppressedDivisions
 	}
 	// The override parameter is the operator's escape hatch when the
 	// automatic selection cannot run: it unlocks the team picker so a
@@ -678,7 +695,8 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
-	if m.whenGate(w, r, phase, gateTeams) {
+	blocked, suppression := m.whenGate(w, r, phase, gateTeams)
+	if blocked {
 		return
 	}
 	if m.scheduleGate(w, r, phase, gateTeams) {
@@ -718,6 +736,11 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 	sort.Slice(teams, func(i, j int) bool {
 		return teams[i].ID < teams[j].ID
 	})
+
+	// A division whose suppression condition holds does not play this
+	// round: leaving its teams in would have the generator schedule
+	// matches for a round the division is not in.
+	teams = teamsExcludingSuppressedDivisions(teams, suppression)
 
 	c := schedgen.Config{
 		Fields:    len(fields),
@@ -909,7 +932,7 @@ func (m *Module) uiViewPhaseScheduleAccept(w http.ResponseWriter, r *http.Reques
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
-	if m.whenGate(w, r, phase, teams) {
+	if blocked, _ := m.whenGate(w, r, phase, teams); blocked {
 		return
 	}
 	if m.scheduleGate(w, r, phase, teams) {

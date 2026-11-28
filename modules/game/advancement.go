@@ -479,10 +479,11 @@ func (r *AdvancementReadiness) block(reason string) {
 // filter whose When condition evaluates to false is skipped by
 // runAdvancementFilters, so it never blocks; a filter whose source
 // phase is suppressed is skipped for the same reason (derived source
-// suppression) and likewise never blocks.  For a division-aware phase
-// a filter only counts as needed when at least one division answers
-// "it runs": false When or a suppressed source per division follows
-// the per-division skip.  A phase with no filters is schedulable.
+// suppression) and likewise never blocks; so is an entire division the
+// phase being scheduled is itself suppressed for, since no filter runs
+// there.  For a division-aware phase a filter only counts as needed
+// when at least one unsuppressed division answers "it runs".  A phase
+// with no filters is schedulable.
 //
 // All blockers are collected, not just the first, so the operator sees
 // every unmet generation parameter at once.  A readiness check that
@@ -509,24 +510,36 @@ func (m *Module) phaseSchedulable(ctx context.Context, phase GamePhase, phases [
 		byID[p.ID] = p
 	}
 
+	// The divisions the phase runs on, and the suppression state of the
+	// phase itself: a division the phase is suppressed for runs no
+	// filters at all, so a filter that would only be needed there has
+	// nothing to demand.
+	divisions := []string{""}
+	if phase.DivisionAware {
+		divisions, err = m.whenDivisions(ctx, phase)
+		if err != nil {
+			return verdict, err
+		}
+	}
+	ownSup, err := m.phaseSuppression(ctx, phase, phases, phaseComplete, teams)
+	if err != nil {
+		return verdict, err
+	}
+
 	for _, filter := range filterRows {
 		// Determine whether this filter is required at all right
 		// now.  runAdvancementFilters skips a filter whose When
-		// condition is false and, by derived source suppression, a
-		// filter reading from a suppressed phase, so neither may
-		// keep the phase from being scheduled.  Both questions are
-		// answered per division, matching the per-division skip:
-		// the filter is required when it would run for at least
-		// one division.
-		divisions := []string{""}
-		if phase.DivisionAware {
-			divisions, err = m.whenDivisions(ctx, phase)
-			if err != nil {
-				return verdict, err
-			}
-		}
+		// condition is false, one reading from a suppressed phase, and
+		// entire divisions the phase itself is suppressed for, so none
+		// of them may keep the phase from being scheduled.  All three
+		// are answered per division, matching the per-division skip:
+		// the filter is required when it would run for at least one
+		// division the phase actually plays.
 		required := false
 		for _, division := range divisions {
+			if ownSup.suppressed(division) {
+				continue
+			}
 			runs := true
 			if filter.When != "" {
 				runs, err = m.filterWhenSatisfied(ctx, phases, phaseComplete, teams, filter, division)
