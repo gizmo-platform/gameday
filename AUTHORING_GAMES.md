@@ -226,7 +226,9 @@ Behavior:
   visible) and the select/preview/accept schedule actions are rejected
   server-side, so the suppression cannot be bypassed by posting directly.
 - `SuppressMsg`, when present, is shown as help text on the phase row **while the
-  phase is suppressed** — use it to explain why the phase is off.
+  phase is suppressed** — use it to explain why the phase is off. While only
+  some divisions are suppressed the help text names them, so a round that runs
+  for part of the field always says which part it skips.
 - Suppression reaches downstream: an advancement filter whose `SelectFrom`
   names a suppressed phase is **skipped** exactly like one whose `When` is
   false — it selects nobody, contributes nothing, and does not make its own
@@ -235,11 +237,17 @@ Behavior:
   select-teams page names any skipped source while it is suppressed, so
   the skip is visible rather than silent.
 - A **division-aware** phase is evaluated once per configured division name,
-  and is suppressed when the condition holds for **any** configured division.
-  For example, `Suppress: Division != "Open"` on a division-aware phase is never
-  suppressed while "Open" is the only division, but is suppressed once any
-  other division exists, because the condition passes for at least one of
-  them.
+  and each division answers for itself: a division whose condition holds **does
+  not play the round** — its teams are left out of the team picker and out of
+  the generated schedule — while every division that passes plays it normally.
+  The phase itself is withheld (button hidden, actions refused) only once the
+  condition holds for **every** division, because that is the only case in
+  which there is nothing left to schedule. So `Suppress: len(Roster) < 8` on a
+  phase with a 12-team "Open" division and a 5-team "Junior" division still
+  generates: Open plays the round, Junior is skipped with a note. Never write a
+  condition that holds for one division in order to switch the whole round off
+  — use a phase-level condition such as `len(Phases)` or an unconditional
+  `Suppress: true` for that.
 - The expression must compile and evaluate to a boolean; a syntax error, a
   runtime error, or a non-boolean result is treated as an error and reported
   in the server logs (the phase is treated as suppressed and the action
@@ -254,7 +262,7 @@ Suppress: Phases[0].Frozen                      # suppress once the first phase 
 Suppress: Phases[0].Complete and Phases[1].Complete
 Suppress: Scoreboard[0].Rank == 1               # suppress once the leaderboard has settled
 Suppress: Scoreboard[0].Team.Name == "Team 3"
-Suppress: Division == "Open"                    # suppress for that division's evaluation
+Suppress: Division == "Open"                    # only that division skips the round; the rest still play
 Suppress: true                                  # always suppressed (the phase never runs)
 ```
 
