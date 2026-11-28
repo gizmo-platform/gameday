@@ -49,11 +49,25 @@ gameday debug game lint <file>
 ```
 
 It parses the file the same way the upload does, compiles every `expr`
-expression (`Suppress`, `When`, `SliceExpr`), and verifies that every
-referenced advancement filter, `SelectFrom` phase, schedule type, and tie
-breaker exists. It exits non-zero and prints each problem if anything is
-wrong, which is much easier to act on than an advancement failure at
-runtime.
+expression (`Suppress`, `When`, `SliceExpr`) against the environment it runs
+in, and verifies that every referenced advancement filter, `SelectFrom`
+phase, schedule type, and tie breaker exists. Typos (a `len(Rosters)` where
+`len(Roster)` was meant) and wrong result types (a `When` that does not
+produce true/false) are caught here rather than at runtime.
+
+Unless you pass `--quick`, the linter then simulates the whole advancement
+chain on synthetic rosters: for every roster size the file's own expressions
+mention (plus the sizes just around each boundary, and 1-3), it builds a
+throwaway database and walks the phases in dependency order exactly as the
+scheduler would, finishing each phase with made-up placements and scores.
+That surfaces the failures only a full walkthrough can see: a round that
+would receive exactly one team, a round that would never receive anyone and
+so can never be completed, and expressions that crash at some roster sizes
+but not others. The linter also prints informational `note:` lines — for
+example when one phase's explicit `When` merely mirrors a `Suppress` its
+source phase already has (redundant now that source suppression is derived
+automatically). Notes never fail the lint; only problems do, reported as
+non-zero exit with one line each.
 
 A phase can only be scheduled once the phases its filters read from are
 **complete and frozen**. The `Roster` filter is the exception: it reads from

@@ -23,11 +23,19 @@ func LintConfig(c Config) []error {
 		problems = append(problems, fmt.Errorf(format, args...))
 	}
 
-	compileExpr := func(label, e string) {
+	// The compile is typed against the environment each expression
+	// runs with: Suppress and When are evaluated against a
+	// WhenContext and must yield a bool, and SliceExpr runs against
+	// an *AdvancementFilterContext (the pointer mirrors how
+	// ScoreboardAdvancement passes it) and must yield an int.  A
+	// typo'd identifier or a wrong result type is therefore a lint
+	// problem rather than a crash on the first schedule generation
+	// that evaluates the expression.
+	compileExpr := func(label, e string, env any, resultType expr.Option) {
 		if e == "" {
 			return
 		}
-		if _, err := expr.Compile(e); err != nil {
+		if _, err := expr.Compile(e, expr.Env(env), resultType); err != nil {
 			report("%s: expression does not compile: %s: %v", label, e, err)
 		}
 	}
@@ -67,7 +75,7 @@ func LintConfig(c Config) []error {
 			report("%s: unknown ScoreSummation %q", label, phase.ScoreSummation)
 		}
 
-		compileExpr(label+" Suppress", phase.Suppress)
+		compileExpr(label+" Suppress", phase.Suppress, WhenContext{}, expr.AsBool())
 
 		for _, filter := range phase.AdvancementFilters {
 			flabel := fmt.Sprintf("%s filter %q (rule %q)", label, filter.Filter, filter.Rule)
@@ -86,8 +94,8 @@ func LintConfig(c Config) []error {
 				}
 			}
 
-			compileExpr(flabel+" SliceExpr", filter.SliceExpr)
-			compileExpr(flabel+" When", filter.When)
+			compileExpr(flabel+" SliceExpr", filter.SliceExpr, &AdvancementFilterContext{}, expr.AsInt())
+			compileExpr(flabel+" When", filter.When, WhenContext{}, expr.AsBool())
 		}
 	}
 
