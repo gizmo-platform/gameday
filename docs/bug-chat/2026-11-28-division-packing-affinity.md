@@ -2,7 +2,12 @@
 
 **Date:** 2026-11-28
 **Status:** implemented and merged to the branch; this file is now a
-record of the design and the decisions taken
+record of the design and the decisions taken. The **block layout**
+decided here is under revision: seeing it on the real board, the
+operator wants packs to alternate wave by wave instead of end to end,
+which is proposed in `2026-11-29-division-packing-weave.md`. Pack
+groups themselves (schema, UI, pins, warnings, numbering) are unaffected
+by that change.
 **Area:** `modules/team` (new tables + CRUD UI), `pkg/schedgen` division
 interleave (`division.go`), `modules/game` schedule generation
 (`schedule.go`), schedule templates
