@@ -117,6 +117,20 @@
           <p class="help">Automatic plays fewer teams per match when the team count would otherwise leave a match with a single team playing nobody. Choose a fixed width to always play full matches, even when that means one team plays alone.</p>
         </div>
         {% endif %}
+        {% if packingAvailable and phase.DivisionAware %}
+        <div class="field">
+          <label class="label">Pack Layout</label>
+          <div class="control">
+            <div class="select">
+              <select name="pack_layout">
+                <option value="blocks" selected>Blocks (each pack end to end)</option>
+                <option value="weave">Weave (alternate packs wave by wave)</option>
+              </select>
+            </div>
+          </div>
+          <p class="help">Weave alternates the packing groups one wave at a time, so no group plays all of its matches before the next group starts. Reserved breaks between blocks do not apply when weaving.</p>
+        </div>
+        {% endif %}
       </div>
     </div>
     <div class="is-flex is-justify-content-center">

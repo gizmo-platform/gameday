@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -339,6 +340,14 @@ func TestFlatMatchNumbers(t *testing.T) {
 			want: []int{1, 2, 4, 5, 6},
 		},
 		{
+			name: "woven waves follow their own lists",
+			sched: packSchedule([]int{2, 2}, []schedgen.PackBlock{
+				{GroupID: 1, FirstMatch: 1, LastMatch: 3, Waves: []int{1, 3}},
+				{GroupID: 2, FirstMatch: 2, LastMatch: 4, Waves: []int{2, 4}},
+			}, allTwoFields(4)),
+			want: []int{1, 3, 2, 4},
+		},
+		{
 			name:  "an empty schedule numbers nothing",
 			sched: packSchedule(nil, nil, nil),
 			want:  []int{},
@@ -477,9 +486,9 @@ func TestPackBlockSummary(t *testing.T) {
 	if rows[0].Divisions != "Alpha" || rows[0].Fields != "Arena" {
 		t.Errorf("block 0 = divisions %q fields %q, want Alpha / Arena", rows[0].Divisions, rows[0].Fields)
 	}
-	if rows[0].FirstMatch != 1 || rows[0].LastMatch != 2 || rows[0].Waves != 2 || rows[0].BreakBefore != 0 {
-		t.Errorf("block 0 = %d-%d waves %d break %d, want 1-2 waves 2 break 0",
-			rows[0].FirstMatch, rows[0].LastMatch, rows[0].Waves, rows[0].BreakBefore)
+	if rows[0].MatchNumbers != "1&ndash;2" || rows[0].Waves != 2 || rows[0].BreakBefore != 0 {
+		t.Errorf("block 0 = numbers %q waves %d break %d, want 1&ndash;2 waves 2 break 0",
+			rows[0].MatchNumbers, rows[0].Waves, rows[0].BreakBefore)
 	}
 	if rows[1].Group != "Default" {
 		t.Errorf("block 1 group = %q, want Default", rows[1].Group)
@@ -491,12 +500,115 @@ func TestPackBlockSummary(t *testing.T) {
 	if rows[1].Fields != "Annex" {
 		t.Errorf("block 1 fields = %q, want Annex", rows[1].Fields)
 	}
+	if rows[1].MatchNumbers != "4&ndash;5" || rows[1].Waves != 2 {
+		t.Errorf("block 1 = numbers %q waves %d, want 4&ndash;5 waves 2", rows[1].MatchNumbers, rows[1].Waves)
+	}
 	if rows[1].BreakBefore != 1 {
 		t.Errorf("block 1 break = %d, want 1", rows[1].BreakBefore)
 	}
 
 	if got := packBlockSummary(packSchedule([]int{1}, nil, [][]int{{0}}), fields, names); got != nil {
 		t.Errorf("summary of an ungrouped schedule = %+v, want nil", got)
+	}
+}
+
+// TestPackBlockSummaryWovenNumbers covers the weave layout: a block's
+// Waves are scattered across the day, the row labels them individually,
+// and the wave count (and so the walk cursor) comes from Waves, not the
+// min..max range, which spans other blocks' numbers.
+func TestPackBlockSummaryWovenNumbers(t *testing.T) {
+	fields := []Field{{ID: 10, Name: "Arena"}, {ID: 11, Name: "Annex"}}
+	names := map[uint]string{1: "Alpha", 2: "Beta"}
+
+	// Two woven blocks of 4 and 3 waves; blocks order keeps the
+	// block-major walk (U's waves first, then O's).
+	s := packSchedule([]int{1, 1, 1, 1, 1, 1, 1}, []schedgen.PackBlock{
+		{GroupID: 1, GroupName: "Upper", DivisionIDs: []int{1}, FirstMatch: 1, LastMatch: 7, Waves: []int{1, 3, 5, 7}},
+		{GroupID: 2, GroupName: "Open", DivisionIDs: []int{2}, FirstMatch: 2, LastMatch: 6, Waves: []int{2, 4, 6}},
+	}, [][]int{{0}, {0}, {0}, {0}, {1}, {1}, {1}})
+
+	rows := packBlockSummary(s, fields, names)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	if rows[0].MatchNumbers != "1, 3, 5, 7" || rows[0].Waves != 4 {
+		t.Errorf("Upper = numbers %q waves %d, want \"1, 3, 5, 7\" waves 4", rows[0].MatchNumbers, rows[0].Waves)
+	}
+	if rows[1].MatchNumbers != "2, 4, 6" || rows[1].Waves != 3 {
+		t.Errorf("Open = numbers %q waves %d, want \"2, 4, 6\" waves 3", rows[1].MatchNumbers, rows[1].Waves)
+	}
+	// The walk cursor advanced by 4, so the second block sees only its
+	// own three waves' fields (Annex), not the first block's Arena.
+	if rows[1].Fields != "Annex" {
+		t.Errorf("Open fields = %q, want Annex", rows[1].Fields)
+	}
+}
+
+// TestMatchNumberLabel covers the block label directly: ranges for
+// contiguous runs, a bare number for a single wave, comma lists for
+// woven blocks, and an empty label for a block with nothing to show.
+func TestMatchNumberLabel(t *testing.T) {
+	tests := []struct {
+		name string
+		blk  schedgen.PackBlock
+		want string
+	}{
+		{
+			name: "contiguous range",
+			blk:  schedgen.PackBlock{FirstMatch: 3, LastMatch: 6},
+			want: "3&ndash;6",
+		},
+		{
+			name: "single wave bare",
+			blk:  schedgen.PackBlock{FirstMatch: 4, LastMatch: 4},
+			want: "4",
+		},
+		{
+			name: "woven waves listed",
+			blk:  schedgen.PackBlock{FirstMatch: 1, LastMatch: 7, Waves: []int{1, 3, 5, 7}},
+			want: "1, 3, 5, 7",
+		},
+		{
+			name: "waves win over range",
+			blk:  schedgen.PackBlock{FirstMatch: 1, LastMatch: 2, Waves: []int{2, 4}},
+			want: "2, 4",
+		},
+		{
+			name: "waves one wave bare",
+			blk:  schedgen.PackBlock{FirstMatch: 5, LastMatch: 9, Waves: []int{5}},
+			want: "5",
+		},
+		{
+			name: "inverted range empty",
+			blk:  schedgen.PackBlock{FirstMatch: 3, LastMatch: 2},
+			want: "",
+		},
+		{
+			name: "zero block bare zero",
+			blk:  schedgen.PackBlock{},
+			want: "0",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := matchNumberLabel(tc.blk); got != tc.want {
+				t.Errorf("matchNumberLabel(%+v) = %q, want %q", tc.blk, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBlockWaveCount covers the wave counter: Waves is authoritative,
+// and the range fallback (for blocks without Waves) clamps at zero.
+func TestBlockWaveCount(t *testing.T) {
+	if got := blockWaveCount(schedgen.PackBlock{FirstMatch: 1, LastMatch: 9, Waves: []int{2, 4}}); got != 2 {
+		t.Errorf("with Waves = %d, want 2", got)
+	}
+	if got := blockWaveCount(schedgen.PackBlock{FirstMatch: 4, LastMatch: 6}); got != 3 {
+		t.Errorf("range fallback = %d, want 3", got)
+	}
+	if got := blockWaveCount(schedgen.PackBlock{FirstMatch: 6, LastMatch: 4}); got != 0 {
+		t.Errorf("inverted range = %d, want 0", got)
 	}
 }
 
@@ -659,11 +771,20 @@ func seedPinnedField(t *testing.T, d *db.DB, name string, divisions ...team.Divi
 }
 
 // previewPackingSchedule posts a division-aware schedule preview through
-// the router and returns the rendered body.
-func previewPackingSchedule(t *testing.T, m *Module, phaseID uint, fields []Field, teams []team.Team) string {
+// the router and returns the rendered body. Trailing extra arguments are
+// name/value pairs added to the form, so a caller can choose the pack
+// layout or any other field the form carries.
+func previewPackingSchedule(t *testing.T, m *Module, phaseID uint, fields []Field, teams []team.Team, extra ...string) string {
 	t.Helper()
 
+	if len(extra)%2 != 0 {
+		t.Fatal("previewPackingSchedule extras must be name/value pairs")
+	}
+
 	form := url.Values{}
+	for i := 0; i+1 < len(extra); i += 2 {
+		form.Set(extra[i], extra[i+1])
+	}
 	for _, f := range fields {
 		form.Add("fields", fmt.Sprintf("%d", f.ID))
 	}
@@ -812,5 +933,230 @@ func TestPreviewPackingBlocksNumberWavesAndBreak(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestGenerateDivisionScheduleParsesPackLayout covers the form seam: the
+// pack_layout value decides how generateDivisionSchedule numbers the
+// blocks it hands back, and anything that is not weave (including no
+// field at all, which is every form written before weaving existed)
+// keeps the classic end-to-end blocks.
+func TestGenerateDivisionScheduleParsesPackLayout(t *testing.T) {
+	_, d := newTestModule(t)
+	region := ensureDivisionRegion(t, d)
+
+	alphaTeams := seedDivisionTeams(t, d, region, 740, "Parse Alpha", 4)
+	betaTeams := seedDivisionTeams(t, d, region, 750, "Parse Beta", 4)
+	alpha := alphaTeams[0].Division
+	beta := betaTeams[0].Division
+	var teams []team.Team
+	teams = append(teams, alphaTeams...)
+	teams = append(teams, betaTeams...)
+
+	firstField := seedPinnedField(t, d, "Parse Arena", alpha)
+	secondField := seedPinnedField(t, d, "Parse Annex", beta)
+	fields := []Field{firstField, secondField}
+
+	packing := map[uint]team.DivisionPacking{
+		alpha.ID: {GroupID: 1, GroupName: "Upper", Order: 1},
+		beta.ID:  {GroupID: 2, GroupName: "Open", Order: 2, Break: 1},
+	}
+
+	tests := []struct {
+		name      string
+		value     string
+		want      schedgen.PackLayout
+		wantWaves [][]int
+		wantBreak []int
+	}{
+		{
+			name:      "absent field keeps blocks",
+			value:     "",
+			want:      schedgen.PackLayoutBlocks,
+			wantWaves: [][]int{{1, 2}, {4, 5}},
+			wantBreak: []int{0, 1},
+		},
+		{
+			name:      "blocks stays blocks",
+			value:     "blocks",
+			want:      schedgen.PackLayoutBlocks,
+			wantWaves: [][]int{{1, 2}, {4, 5}},
+			wantBreak: []int{0, 1},
+		},
+		{
+			name:      "weave alternates",
+			value:     "weave",
+			want:      schedgen.PackLayoutWeave,
+			wantWaves: [][]int{{1, 3}, {2, 4}},
+			wantBreak: []int{0, 0},
+		},
+		{
+			name:      "weave survives odd casing",
+			value:     "WEAVE",
+			want:      schedgen.PackLayoutWeave,
+			wantWaves: [][]int{{1, 3}, {2, 4}},
+			wantBreak: []int{0, 0},
+		},
+		{
+			name:      "nonsense falls back to blocks",
+			value:     "sideways",
+			want:      schedgen.PackLayoutBlocks,
+			wantWaves: [][]int{{1, 2}, {4, 5}},
+			wantBreak: []int{0, 1},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			form := url.Values{}
+			if tc.value != "" {
+				form.Set("pack_layout", tc.value)
+			}
+			form.Set("schedule_type", "OneShot")
+			r := httptest.NewRequest("POST", "/", strings.NewReader(form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+			c := schedgen.Config{Fields: 2, Positions: 2, Teams: 8, Rounds: 1}
+			s, _, err := generateDivisionSchedule(r, nil, c, fields, teams, nil, packing)
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			if s.Config.PackLayout != tc.want {
+				t.Errorf("layout = %q, want %q", s.Config.PackLayout, tc.want)
+			}
+			if len(s.PackBlocks) != 2 {
+				t.Fatalf("blocks = %d, want 2", len(s.PackBlocks))
+			}
+			for i, blk := range s.PackBlocks {
+				if !slices.Equal(blk.Waves, tc.wantWaves[i]) {
+					t.Errorf("block %d waves = %v, want %v", i, blk.Waves, tc.wantWaves[i])
+				}
+				if blk.BreakBefore != tc.wantBreak[i] {
+					t.Errorf("block %d break = %d, want %d", i, blk.BreakBefore, tc.wantBreak[i])
+				}
+			}
+		})
+	}
+}
+
+// TestPreviewPackingWeaveAlternatesWaves weaves the event the blocks test
+// runs end to end: two divisions on their own fields, a declared break
+// between the groups. Under weave the waves alternate pack by pack, so
+// the numbers stay dense (the declared break leaves no gap), the block
+// table lists each pack's scattered numbers, and the accepted schedule
+// draws no break band.
+func TestPreviewPackingWeaveAlternatesWaves(t *testing.T) {
+	m, d := newTestModule(t)
+	ctx := context.Background()
+	region := ensureDivisionRegion(t, d)
+
+	seedFieldPosition(t, d, "Weave Left")
+	seedFieldPosition(t, d, "Weave Right")
+
+	alpha := seedDivisionTeams(t, d, region, 720, "Weave Alpha", 4)[0].Division
+	beta := seedDivisionTeams(t, d, region, 730, "Weave Beta", 4)[0].Division
+	firstField := seedPinnedField(t, d, "Weave Arena", alpha)
+	secondField := seedPinnedField(t, d, "Weave Annex", beta)
+	fields := []Field{firstField, secondField}
+
+	first := team.PackGroup{Name: "Weave Flights", Order: 1}
+	second := team.PackGroup{Name: "Weave Night", Order: 2, BreakBefore: 1}
+	for _, g := range []*team.PackGroup{&first, &second} {
+		if err := d.Create(g).Error; err != nil {
+			t.Fatalf("create pack group %s: %v", g.Name, err)
+		}
+	}
+	for _, mem := range []team.PackGroupMember{
+		{PackGroupID: first.ID, DivisionID: alpha.ID},
+		{PackGroupID: second.ID, DivisionID: beta.ID},
+	} {
+		if err := d.Create(&mem).Error; err != nil {
+			t.Fatalf("create pack group member: %v", err)
+		}
+	}
+
+	phase := createPhase(t, d, GamePhase{
+		Name:          "Woven Phase",
+		ScheduleType:  "OneShot",
+		DivisionAware: true,
+	})
+
+	var selected []team.Team
+	for _, division := range []team.Division{alpha, beta} {
+		teams, err := m.tm.ListTeams(ctx, team.Team{DivisionID: division.ID})
+		if err != nil {
+			t.Fatalf("list teams for %s: %v", division.Name, err)
+		}
+		selected = append(selected, teams...)
+	}
+
+	body := previewPackingSchedule(t, m, phase.ID, fields, selected, "pack_layout", "weave")
+	if got := candidateMatchNumbers(t, d); !slices.Equal(got, []int{1, 1, 2, 2, 3, 3, 4, 4}) {
+		t.Errorf("placement match numbers = %v, want [1 1 2 2 3 3 4 4]", got)
+	}
+	for _, want := range []string{"1, 3", "2, 4", "alternate wave by wave"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview does not carry %q", want)
+		}
+	}
+	if strings.Contains(body, "end to end") {
+		t.Error("preview still describes the blocks layout under weave")
+	}
+
+	code, _, _ := routerReq(t, m, adminContext(), "POST",
+		fmt.Sprintf("/ui/mod/game/schedule/phases/%d/accept-schedule", phase.ID), "")
+	if code != 303 {
+		t.Fatalf("accept status = %d, want 303", code)
+	}
+
+	code, page, _ := routerReq(t, m, adminContext(), "GET",
+		fmt.Sprintf("/ui/mod/game/schedule/phases/%d", phase.ID), "")
+	if code != 200 {
+		t.Fatalf("schedule page status = %d, want 200", code)
+	}
+	if strings.Contains(page, "schedule-break") {
+		t.Error("schedule page draws a break band although weaving leaves no gap")
+	}
+}
+
+// TestSelectTeamsPackLayoutSelect covers the select's appearance: it
+// shows when the event has packed divisions and a division-aware phase,
+// and stays away otherwise, so an unpacked event is not lectured about
+// a choice it cannot make.
+func TestSelectTeamsPackLayoutSelect(t *testing.T) {
+	m, d := newTestModule(t)
+	region := ensureDivisionRegion(t, d)
+	alpha := seedDivisionTeams(t, d, region, 780, "Shown Alpha", 2)[0].Division
+
+	phase := createPhase(t, d, GamePhase{
+		Name:          "Select Shown",
+		ScheduleType:  "OneShot",
+		DivisionAware: true,
+	})
+	path := fmt.Sprintf("/ui/mod/game/schedule/phases/%d/select-teams?st=OneShot", phase.ID)
+
+	code, body, _ := routerReq(t, m, adminContext(), "GET", path, "")
+	if code != 200 {
+		t.Fatalf("select-teams status = %d, want 200 (body %s)", code, body)
+	}
+	if strings.Contains(body, `name="pack_layout"`) {
+		t.Error("select offers a pack layout although no division is packed")
+	}
+
+	group := team.PackGroup{Name: "Shown Flights", Order: 1}
+	if err := d.Create(&group).Error; err != nil {
+		t.Fatalf("create pack group: %v", err)
+	}
+	if err := d.Create(&team.PackGroupMember{PackGroupID: group.ID, DivisionID: alpha.ID}).Error; err != nil {
+		t.Fatalf("create pack group member: %v", err)
+	}
+
+	code, body, _ = routerReq(t, m, adminContext(), "GET", path, "")
+	if code != 200 {
+		t.Fatalf("select-teams status = %d, want 200", code)
+	}
+	for _, want := range []string{`name="pack_layout"`, "Blocks (each pack end to end)", "Weave (alternate packs wave by wave)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("select body does not contain %q", want)
+		}
 	}
 }

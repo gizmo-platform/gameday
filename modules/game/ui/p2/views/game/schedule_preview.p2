@@ -40,13 +40,18 @@
           <td>{{ block.Group }}</td>
           <td>{{ block.Divisions }}</td>
           <td>{{ block.Fields }}</td>
-          <td>{{ block.FirstMatch }}&ndash;{{ block.LastMatch }}</td>
+          <td>{{ block.MatchNumbers|safe }}</td>
           <td>{{ block.BreakBefore }}</td>
           <td>{{ block.Waves }}</td>
         </tr>
         {% endfor %}
       </table>
     </div>
+    {% if packLayout == "weave" %}
+    <div class="notification is-info is-light">Packs alternate wave by wave; reserved breaks between blocks do not apply.</div>
+    {% else %}
+    <div class="notification is-info is-light">Packs run end to end, each block finishing before the next begins.</div>
+    {% endif %}
     {% if packCost %}
     <div class="notification is-info is-light">{{ packCost }}</div>
     {% endif %}
@@ -162,6 +167,7 @@
           <form method="post" action="accept-schedule">
             <button class="button is-primary" type="submit">Accept Schedule</button>
             {% if override %}<input type="hidden" name="override" value="{{ override }}" />{% endif %}
+            <input type="hidden" name="pack_layout" value="{{ packLayout }}" />
           </form>
         </div>
       </div>

@@ -601,6 +601,9 @@ func (m *Module) uiViewPhaseScheduleSelectTeams(w http.ResponseWriter, r *http.R
 		// Match widths the operator can pin; Automatic (0) lets
 		// the generator choose based on the team count.
 		"widthOptions": widthOptions(len(scheduledTeams), len(fields), len(positions)),
+		// The pack layout select only earns its place when packing
+		// groups actually exist to lay out.
+		"packingAvailable": len(m.divisionPacking(r.Context())) > 0,
 	}
 
 	advancingTeams := make(map[uint]struct{})
@@ -862,6 +865,7 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 		"matchNumbers":    roundMatchNumbers(s),
 		"packBlocks":      packBlockSummary(s, fields, divisionNames(teams)),
 		"packCost":        packCostLine(s),
+		"packLayout":      packLayoutFormValue(s.Config.PackLayout),
 		"packingWarnings": packingWarnings,
 		// The accept form posts to a relative URL, which drops the
 		// query string, so the override has to travel as a form field
@@ -880,6 +884,11 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 func generateDivisionSchedule(r *http.Request, db *gorm.DB, c schedgen.Config, fields []Field, teams []team.Team, positions []FieldPosition, packing map[uint]team.DivisionPacking) (*schedgen.Schedule, []string, error) {
 	_ = db
 	_ = positions
+
+	// Where the packing blocks go end to end or weave wave by wave is
+	// the operator's call for this generation; the form default keeps
+	// the classic layout.
+	c.PackLayout = packLayoutFromForm(r.FormValue("pack_layout"))
 
 	divConfigs, warnings := buildDivisionConfigs(fields, teams, packing)
 

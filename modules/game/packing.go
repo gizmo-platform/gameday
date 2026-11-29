@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gizmo-platform/gameday/modules/team"
@@ -219,13 +220,65 @@ func bracketizationWarnings(role PhaseRole, fields []Field) []string {
 // this block, on which fields, under which match numbers, and what it
 // cost to keep the block apart from the others.
 type packBlockRow struct {
-	Group       string
-	Divisions   string
-	Fields      string
-	FirstMatch  int
-	LastMatch   int
-	Waves       int
-	BreakBefore int
+	Group        string
+	Divisions    string
+	Fields       string
+	MatchNumbers string
+	Waves        int
+	BreakBefore  int
+}
+
+// blockWaveCount counts the waves a block plays. Waves is the block's
+// own record and is authoritative; the FirstMatch..LastMatch range is
+// the fallback for blocks built before Waves existed, and clamped
+// because under weave the range spans other blocks' numbers.
+func blockWaveCount(blk schedgen.PackBlock) int {
+	if len(blk.Waves) > 0 {
+		return len(blk.Waves)
+	}
+	waves := blk.LastMatch - blk.FirstMatch + 1
+	if waves < 0 {
+		return 0
+	}
+	return waves
+}
+
+// matchNumberLabel renders the numbers one block plays. A contiguous
+// run (the blocks layout) shows as a range; a woven block's scattered
+// numbers show individually. The result carries an HTML entity for the
+// range dash and is meant for a |safe template rendering; every number
+// in it comes from the schedule, never from operator input.
+func matchNumberLabel(blk schedgen.PackBlock) string {
+	waves := blk.Waves
+	if len(waves) == 0 {
+		if blk.LastMatch < blk.FirstMatch {
+			return ""
+		}
+		for n := blk.FirstMatch; n <= blk.LastMatch; n++ {
+			waves = append(waves, n)
+		}
+	}
+	if len(waves) == 0 {
+		return ""
+	}
+	if len(waves) == 1 {
+		return strconv.Itoa(waves[0])
+	}
+	contiguous := true
+	for i := 1; i < len(waves); i++ {
+		if waves[i] != waves[i-1]+1 {
+			contiguous = false
+			break
+		}
+	}
+	if contiguous {
+		return fmt.Sprintf("%d&ndash;%d", waves[0], waves[len(waves)-1])
+	}
+	labels := make([]string, 0, len(waves))
+	for _, n := range waves {
+		labels = append(labels, strconv.Itoa(n))
+	}
+	return strings.Join(labels, ", ")
 }
 
 // packBlockSummary describes the schedule's blocks for the preview. The
@@ -252,10 +305,7 @@ func packBlockSummary(s *schedgen.Schedule, fields []Field, names map[uint]strin
 	rows := make([]packBlockRow, 0, len(s.PackBlocks))
 	next := 0
 	for _, blk := range s.PackBlocks {
-		waves := blk.LastMatch - blk.FirstMatch + 1
-		if waves < 0 {
-			waves = 0
-		}
+		waves := blockWaveCount(blk)
 		used := make(map[int]bool)
 		for i := next; i < next+waves && i < len(waveFields); i++ {
 			for f := range waveFields[i] {
@@ -273,13 +323,12 @@ func packBlockSummary(s *schedgen.Schedule, fields []Field, names map[uint]strin
 			name = "Default"
 		}
 		rows = append(rows, packBlockRow{
-			Group:       name,
-			Divisions:   strings.Join(divNames, ", "),
-			Fields:      fieldNamesIn(used, fields),
-			FirstMatch:  blk.FirstMatch,
-			LastMatch:   blk.LastMatch,
-			Waves:       waves,
-			BreakBefore: blk.BreakBefore,
+			Group:        name,
+			Divisions:    strings.Join(divNames, ", "),
+			Fields:       fieldNamesIn(used, fields),
+			MatchNumbers: matchNumberLabel(blk),
+			Waves:        waves,
+			BreakBefore:  blk.BreakBefore,
 		})
 	}
 	return rows
@@ -295,7 +344,7 @@ func packCostLine(s *schedgen.Schedule) string {
 	grouped := 0
 	ungrouped := 0
 	for _, blk := range s.PackBlocks {
-		grouped += blk.LastMatch - blk.FirstMatch + 1
+		grouped += blockWaveCount(blk)
 		grouped += blk.BreakBefore
 		// The generator reports the flat cost on every block, since it
 		// is one figure for the whole schedule; read whichever block
@@ -332,6 +381,15 @@ func flatMatchNumbers(s *schedgen.Schedule) []int {
 		return nums
 	}
 	for _, blk := range s.PackBlocks {
+		if len(blk.Waves) > 0 {
+			for _, n := range blk.Waves {
+				if len(nums) >= total {
+					break
+				}
+				nums = append(nums, n)
+			}
+			continue
+		}
 		for n := blk.FirstMatch; n <= blk.LastMatch && len(nums) < total; n++ {
 			nums = append(nums, n)
 		}
@@ -412,4 +470,23 @@ func fieldNamesIn(used map[int]bool, fields []Field) string {
 		}
 	}
 	return strings.Join(names, ", ")
+}
+
+// packLayoutFromForm reads the pack_layout select from a form. Anything
+// that is not "weave" (including an absent field, so every form written
+// before weaving existed) keeps the classic end-to-end blocks layout.
+func packLayoutFromForm(v string) schedgen.PackLayout {
+	if strings.EqualFold(strings.TrimSpace(v), string(schedgen.PackLayoutWeave)) {
+		return schedgen.PackLayoutWeave
+	}
+	return schedgen.PackLayoutBlocks
+}
+
+// packLayoutFormValue names a layout for the form round-trip: the value
+// the select's options carry.
+func packLayoutFormValue(l schedgen.PackLayout) string {
+	if l == schedgen.PackLayoutWeave {
+		return "weave"
+	}
+	return "blocks"
 }
