@@ -119,7 +119,30 @@ type Config struct {
 	// count does not divide into full waves (see degradation.go); an
 	// operator can pin the value to decide for themselves.
 	ActivePositions int
+
+	// PackLayout decides how a packed schedule lays its packing
+	// blocks' waves out through the day. Only the division interleave
+	// reads it.
+	PackLayout PackLayout
 }
+
+// PackLayout decides how the waves of a packed schedule are laid out in
+// the final match numbering.
+type PackLayout string
+
+const (
+	// PackLayoutBlocks runs each packing block as one contiguous run
+	// of match numbers, the blocks end to end in their order, with
+	// each block's break reserved ahead of it. It is the zero value,
+	// so callers that never set a layout keep the behavior that
+	// packing shipped with.
+	PackLayoutBlocks PackLayout = ""
+	// PackLayoutWeave deals the blocks' waves round-robin — one whole
+	// wave from each block in turn, skipping blocks whose waves are
+	// spent — and numbers them densely, so the packs progress
+	// together through the day instead of running end to end.
+	PackLayoutWeave PackLayout = "weave"
+)
 
 // ActiveWidth returns how many positions per field matches are played
 // on, which is Positions unless a narrower active width was chosen or
@@ -214,19 +237,22 @@ type Schedule struct {
 	PackBlocks []PackBlock
 }
 
-// PackBlock describes one contiguous run of waves in the final schedule
-// that belongs to a single packing group. FirstMatch and LastMatch are
-// one-based global match numbers in the final numbering, break gaps
-// included, so consumers can number their rows to match the board
-// without re-deriving the packing rules. UngroupedWaves reports how many
-// waves the same divisions would have needed packed together flat, which
-// keeps the cost of blocking merges visible to the operator.
+// PackBlock describes the waves in the final schedule that belong to a
+// single packing group. Waves carries every one-based global match
+// number the block occupies, in the order its waves are played, and is
+// the authoritative numbering: under a weave the numbers are not
+// contiguous, so FirstMatch and LastMatch are only min(Waves) and
+// max(Waves), kept for consumers that read a contiguous range.
+// UngroupedWaves reports how many waves the same divisions would have
+// needed packed together flat, which keeps the cost of blocking merges
+// visible to the operator.
 type PackBlock struct {
 	GroupID        int
 	GroupName      string
 	DivisionIDs    []int
 	FirstMatch     int
 	LastMatch      int
+	Waves          []int
 	BreakBefore    int
 	UngroupedWaves int
 }

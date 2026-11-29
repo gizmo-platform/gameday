@@ -101,8 +101,8 @@ func assignFieldsToDivisions(divisions []DivisionConfig, totalFields int, positi
 	// Pre-calculate how many fields each auto-assigned division needs, so
 	// we can distribute evenly across all divisions.
 	type autoDiv struct {
-		idx      int
-		need     int
+		idx  int
+		need int
 	}
 	autoDivs := make([]autoDiv, 0)
 	for i, div := range divisions {
@@ -155,8 +155,6 @@ func assignFieldsToDivisions(divisions []DivisionConfig, totalFields int, positi
 
 	return result
 }
-
-
 
 // packBlockGroup is one packing block's membership as resolved from the
 // division configs.
@@ -212,18 +210,77 @@ func partitionPackingBlocks(results []divResult) []packBlockGroup {
 	return blocks
 }
 
+// blockRun is one resolved packing block: its grouping, the rounds its
+// divisions interleave into, and how many waves those rounds hold.
+type blockRun struct {
+	blk    packBlockGroup
+	rounds []Round
+	waves  int
+}
+
+// numberBlockWaves hands out the final one-based match numbers for each
+// block's waves, index-aligned with runs and in each block's play order.
+// Blocks layout (weave false) gives each block one contiguous run after
+// the previous, its break reserved ahead of it. A weave deals the waves
+// round-robin across the blocks in order, skipping blocks whose waves
+// are spent, so an exhausted pack leaves the rotation and the remaining
+// packs' waves continue back to back rather than padding the alternation
+// with idle numbers. Both layouts give every wave exactly one number and
+// never share one across blocks.
+func numberBlockWaves(runs []blockRun, weave bool) [][]int {
+	numbered := make([][]int, len(runs))
+	if !weave {
+		// Match numbers consumed by earlier blocks, breaks
+		// included, so later blocks' numbering leaves the gaps
+		// in place.
+		consumed := 0
+		for i, run := range runs {
+			first := consumed + run.blk.breakBefore + 1
+			numbered[i] = make([]int, run.waves)
+			for j := range numbered[i] {
+				numbered[i][j] = first + j
+			}
+			consumed = first + run.waves - 1
+		}
+		return numbered
+	}
+
+	remaining := make([]int, len(runs))
+	for i, run := range runs {
+		remaining[i] = run.waves
+	}
+	number := 0
+	for {
+		dealt := false
+		for i := range runs {
+			if remaining[i] == 0 {
+				continue
+			}
+			numbered[i] = append(numbered[i], number+1)
+			number++
+			remaining[i]--
+			dealt = true
+		}
+		if !dealt {
+			return numbered
+		}
+	}
+}
+
 // interleave merges division schedules block-by-block. Local field
 // indices are remapped to global pinned field indices, and each match is
 // tagged with its DivisionID. Matches are greedily compacted when they
 // use non-overlapping fields, unless NoCompact is set.
 //
 // Packing groups partition the day: divisions sharing a PackGroupID are
-// packed as one block, and the blocks are emitted sequentially in
-// (PackOrder, PackGroupID) order so matches never merge across a block
-// boundary. A block's PackBreak reserves match numbers before the block:
-// the numbers are consumed but no rows are created, so the gap reads as
-// a planned pause on the board. When no division is packed, the output
-// is identical to the single-block behavior that predates packing.
+// packed as one block, and the blocks are numbered in (PackOrder,
+// PackGroupID) order so matches never merge across a block boundary.
+// How the blocks occupy the day's match numbers depends on the config's
+// PackLayout: blocks (the default) give each block a contiguous run with
+// its PackBreak reserved ahead of it; a weave deals the blocks' waves
+// round-robin instead (see numberBlockWaves). When no division is
+// packed, the output is identical to the single-block behavior that
+// predates packing.
 func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *Schedule {
 	// Total teams across all divisions.
 	totalTeams := 0
@@ -233,11 +290,10 @@ func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *
 
 	blocks := partitionPackingBlocks(results)
 
-	var allRounds []Round
-	var packBlocks []PackBlock
-	// Match numbers consumed by earlier blocks, breaks included, so
-	// later blocks' numbering leaves the gaps in place.
-	consumed := 0
+	// Resolve each block's rounds and wave count first: both layouts
+	// emit exactly these waves in this order and differ only in the
+	// match numbers they hand out.
+	var runs []blockRun
 	for _, blk := range blocks {
 		rounds := interleaveRounds(blk.results, fieldMap)
 
@@ -250,32 +306,47 @@ func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *
 			// board, so its break has nothing to separate either.
 			continue
 		}
+		runs = append(runs, blockRun{blk: blk, rounds: rounds, waves: waves})
+	}
+	numbered := numberBlockWaves(runs, globalCfg.PackLayout == PackLayoutWeave)
 
-		divisionIDs := make([]int, 0, len(blk.results))
-		for _, r := range blk.results {
+	var allRounds []Round
+	var packBlocks []PackBlock
+	for i, run := range runs {
+		divisionIDs := make([]int, 0, len(run.blk.results))
+		for _, r := range run.blk.results {
 			divisionIDs = append(divisionIDs, r.config.ID)
 		}
 		sort.Ints(divisionIDs)
 
-		first := consumed + blk.breakBefore + 1
-		consumed = first + waves - 1
-		allRounds = append(allRounds, rounds...)
+		allRounds = append(allRounds, run.rounds...)
+		breakBefore := run.blk.breakBefore
+		if globalCfg.PackLayout == PackLayoutWeave {
+			// A pause "before a block" has no meaning once the
+			// block's waves are scattered through the day, so the
+			// weave reports no break rather than one it did not
+			// take.
+			breakBefore = 0
+		}
+		nums := numbered[i]
 		packBlocks = append(packBlocks, PackBlock{
-			GroupID:     blk.groupID,
-			GroupName:   blk.groupName,
+			GroupID:     run.blk.groupID,
+			GroupName:   run.blk.groupName,
 			DivisionIDs: divisionIDs,
-			FirstMatch:  first,
-			LastMatch:   consumed,
-			BreakBefore: blk.breakBefore,
+			FirstMatch:  nums[0],
+			LastMatch:   nums[len(nums)-1],
+			Waves:       nums,
+			BreakBefore: breakBefore,
 		})
 	}
 
 	interleaved := &Schedule{
 		Config: Config{
-			Fields:    globalCfg.Fields,
-			Positions: globalCfg.Positions,
-			Teams:     totalTeams,
-			Rounds:    len(allRounds),
+			Fields:     globalCfg.Fields,
+			Positions:  globalCfg.Positions,
+			Teams:      totalTeams,
+			Rounds:     len(allRounds),
+			PackLayout: globalCfg.PackLayout,
 		},
 		Rounds:        allRounds,
 		RoundsDynamic: false,

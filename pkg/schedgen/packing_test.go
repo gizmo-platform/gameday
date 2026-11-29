@@ -2,6 +2,7 @@ package schedgen
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -405,8 +406,24 @@ func TestInterleave_BreakBeforeConsumesMatchNumbers(t *testing.T) {
 	if b1.FirstMatch != 3 || b1.LastMatch != 3 {
 		t.Errorf("block 1 numbering = %d-%d, want 3-3 (match 2 is the break)", b1.FirstMatch, b1.LastMatch)
 	}
+	if !slices.Equal(b0.Waves, []int{1}) || !slices.Equal(b1.Waves, []int{3}) {
+		t.Errorf("block waves = %v / %v, want [1] / [3]", b0.Waves, b1.Waves)
+	}
 	if b1.BreakBefore != 1 {
 		t.Errorf("block 1 BreakBefore = %d, want 1", b1.BreakBefore)
+	}
+
+	// The break is a blocks-layout concept: the same divisions woven
+	// take no break, report none, and number densely from 1.
+	woven := interleave(results, fieldMap, Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 1, PackLayout: PackLayoutWeave})
+	for _, blk := range woven.PackBlocks {
+		if blk.BreakBefore != 0 {
+			t.Errorf("woven block %d BreakBefore = %d, want 0 (breaks are inert under a weave)", blk.GroupID, blk.BreakBefore)
+		}
+	}
+	if !slices.Equal(woven.PackBlocks[0].Waves, []int{1}) || !slices.Equal(woven.PackBlocks[1].Waves, []int{2}) {
+		t.Errorf("woven waves = %v / %v, want [1] / [2]",
+			woven.PackBlocks[0].Waves, woven.PackBlocks[1].Waves)
 	}
 
 	// The break must create no rows: two waves total, and no round or
@@ -572,5 +589,350 @@ func TestInterleave_MixedWidthsInsideGroupKeepSeatsUnique(t *testing.T) {
 	}
 	if total != 5 {
 		t.Errorf("placements = %d, want 5 (none dropped)", total)
+	}
+}
+
+// weaveHandResults makes the motivating shape by hand: pack U (teams
+// 0-3, field 0) and pack O (teams 4-7, field 1), one wave per round,
+// with the given round counts.
+func weaveHandResults(uRounds, oRounds int) ([]divResult, map[int][]int) {
+	results := []divResult{
+		handDivision(0, []int{0, 1, 2, 3}, []int{0}, uRounds, func(d *DivisionConfig) {
+			d.PackGroupID = 1
+			d.PackOrder = 0
+			d.PackName = "U"
+		}),
+		handDivision(1, []int{4, 5, 6, 7}, []int{1}, oRounds, func(d *DivisionConfig) {
+			d.PackGroupID = 2
+			d.PackOrder = 1
+			d.PackName = "O"
+		}),
+	}
+	return results, map[int][]int{0: {0}, 1: {1}}
+}
+
+// expectBlockWaves checks each block's Waves against want, keyed by
+// group ID, and that the compatibility range still reads min/max of the
+// list.
+func expectBlockWaves(t *testing.T, sched *Schedule, want map[int][]int) {
+	t.Helper()
+	if len(sched.PackBlocks) != len(want) {
+		t.Fatalf("blocks = %d, want %d", len(sched.PackBlocks), len(want))
+	}
+	for _, blk := range sched.PackBlocks {
+		w, ok := want[blk.GroupID]
+		if !ok {
+			t.Errorf("unexpected block %d", blk.GroupID)
+			continue
+		}
+		if !slices.Equal(blk.Waves, w) {
+			t.Errorf("block %d waves = %v, want %v", blk.GroupID, blk.Waves, w)
+		}
+		if blk.FirstMatch != w[0] || blk.LastMatch != w[len(w)-1] {
+			t.Errorf("block %d range = %d-%d, want %d-%d",
+				blk.GroupID, blk.FirstMatch, blk.LastMatch, w[0], w[len(w)-1])
+		}
+	}
+}
+
+// countWaves is the day's wave total, the number the operator feels.
+func countWaves(sched *Schedule) int {
+	waves := 0
+	for _, rd := range sched.Rounds {
+		waves += len(rd.Matches)
+	}
+	return waves
+}
+
+// walkPackPattern labels every wave, in the order the schedule plays
+// them, with the group of the pack that owns it. A wave whose
+// placements belong to two different packs fails the test: the pack
+// partition is the invariant both layouts preserve.
+func walkPackPattern(t *testing.T, sched *Schedule, owner func(int) int) []int {
+	t.Helper()
+	var pattern []int
+	for _, rd := range sched.Rounds {
+		for _, m := range rd.Matches {
+			if len(m.Placements) == 0 {
+				t.Fatal("wave with no placements")
+			}
+			own := -1
+			for _, team := range m.Placements {
+				if o := owner(team); own == -1 {
+					own = o
+				} else if o != own {
+					t.Fatalf("a wave mixes packs %d and %d", own, o)
+				}
+			}
+			pattern = append(pattern, own)
+		}
+	}
+	return pattern
+}
+
+func TestInterleave_WeaveGoldenUngrouped(t *testing.T) {
+	shapes := []struct {
+		name      string
+		cfg       Config
+		divisions []DivisionConfig
+	}{
+		{
+			name: "two_divisions_shared_fields",
+			cfg:  Config{Fields: 2, Positions: 2, Teams: 8, Rounds: 3, PackLayout: PackLayoutWeave},
+			divisions: []DivisionConfig{
+				{ID: 0, TeamIndices: []int{0, 1, 2, 3}},
+				{ID: 1, TeamIndices: []int{4, 5, 6, 7}},
+			},
+		},
+		{
+			name: "three_divisions_pinned_fields",
+			cfg:  Config{Fields: 3, Positions: 4, Teams: 12, Rounds: 2, PackLayout: PackLayoutWeave},
+			divisions: []DivisionConfig{
+				{ID: 0, Fields: []int{0}, TeamIndices: []int{0, 1, 2, 3}},
+				{ID: 1, Fields: []int{1}, TeamIndices: []int{4, 5, 6, 7}},
+				{ID: 2, Fields: []int{2}, TeamIndices: []int{8, 9, 10, 11}},
+			},
+		},
+		{
+			name: "uneven_rounds",
+			cfg:  Config{Fields: 2, Positions: 2, Teams: 8, Rounds: 4, PackLayout: PackLayoutWeave},
+			divisions: []DivisionConfig{
+				{ID: 0, TeamIndices: []int{0, 1, 2, 3}, Rounds: 2},
+				{ID: 1, TeamIndices: []int{4, 5, 6, 7}, Rounds: 4},
+			},
+		},
+	}
+
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			results, fieldMap := buildPackResults(t, shape.cfg, shape.divisions)
+
+			want := dumpRounds(interleaveLegacyRounds(results, fieldMap))
+			got := interleave(results, fieldMap, shape.cfg)
+
+			if dump := dumpRounds(got.Rounds); dump != want {
+				t.Errorf("weave changed the schedule of an ungrouped event:\nlegacy:\n%s\nweave:\n%s", want, dump)
+			}
+			if len(got.PackBlocks) != 0 {
+				t.Errorf("ungrouped weave carries %d pack blocks, want none", len(got.PackBlocks))
+			}
+			if got.Config.PackLayout != PackLayoutWeave {
+				t.Errorf("merged Config.PackLayout = %q, want weave", got.Config.PackLayout)
+			}
+		})
+	}
+}
+
+func TestInterleave_WeaveAlternatesWaves(t *testing.T) {
+	results, fieldMap := weaveHandResults(4, 4)
+
+	sched := interleave(results, fieldMap, Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 4, PackLayout: PackLayoutWeave})
+
+	expectBlockWaves(t, sched, map[int][]int{1: {1, 3, 5, 7}, 2: {2, 4, 6, 8}})
+	if waves := countWaves(sched); waves != 8 {
+		t.Errorf("waves = %d, want 8 (the weave reorders, it does not extend)", waves)
+	}
+	// The blocks still arrive in authored order, and the numbering
+	// alternates U O U O down the day's match numbers.
+	if sched.PackBlocks[0].GroupID != 1 || sched.PackBlocks[1].GroupID != 2 {
+		t.Errorf("blocks = %+v, want U then O", sched.PackBlocks)
+	}
+	nums := []int{}
+	for _, blk := range sched.PackBlocks {
+		nums = append(nums, blk.Waves...)
+	}
+	if owners := walkPackPattern(t, sched, func(team int) int {
+		if team < 4 {
+			return 1
+		}
+		return 2
+	}); !slices.Equal(owners, []int{1, 1, 1, 1, 2, 2, 2, 2}) {
+		// The rounds themselves stay block-major; only the numbers
+		// interleave, which is what makes the alternation.
+		t.Errorf("block-major walk = %v, want UUUUOOOO", owners)
+	}
+	if !slices.Equal(nums, []int{1, 3, 5, 7, 2, 4, 6, 8}) {
+		t.Errorf("numbering in play order = %v, want 1,3,5,7,2,4,6,8", nums)
+	}
+}
+
+func TestInterleave_WeaveUnequalPacksDoNotPad(t *testing.T) {
+	results, fieldMap := weaveHandResults(4, 2)
+
+	sched := interleave(results, fieldMap, Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 4, PackLayout: PackLayoutWeave})
+
+	// O leaves the rotation after its second wave and U's remaining
+	// waves continue back to back: U O U O U U.
+	expectBlockWaves(t, sched, map[int][]int{1: {1, 3, 5, 6}, 2: {2, 4}})
+	if waves := countWaves(sched); waves != 6 {
+		t.Errorf("waves = %d, want 6 (no idle waves padding the alternation)", waves)
+	}
+}
+
+func TestInterleave_WeaveOrderSelectsWhoLeads(t *testing.T) {
+	results, fieldMap := weaveHandResults(2, 2)
+	// Swap the authored order so O leads; nothing else changes.
+	results[1].config.PackOrder = -1
+	results[0].config.PackOrder = 0
+
+	sched := interleave(results, fieldMap, Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 2, PackLayout: PackLayoutWeave})
+
+	expectBlockWaves(t, sched, map[int][]int{1: {2, 4}, 2: {1, 3}})
+	if sched.PackBlocks[0].GroupID != 2 {
+		t.Errorf("first block = %d, want O (2) to lead", sched.PackBlocks[0].GroupID)
+	}
+	for _, m := range sched.Rounds[0].Matches {
+		for _, team := range m.Placements {
+			if team < 4 {
+				t.Errorf("team %d (U) leads the day although O has the lower order", team)
+			}
+		}
+	}
+}
+
+func TestInterleave_WeaveNeverMixesAPack(t *testing.T) {
+	// The cross-pack merge blocks refuse, weave must also refuse,
+	// even when the packs want to share a field: alternation gives
+	// every wave to exactly one pack.
+	results := []divResult{
+		handDivision(0, []int{0, 1, 2, 3}, []int{0}, 2, func(d *DivisionConfig) {
+			d.PackGroupID = 1
+			d.PackName = "U"
+		}),
+		handDivision(1, []int{4, 5, 6, 7}, []int{0}, 2, func(d *DivisionConfig) {
+			d.PackGroupID = 2
+			d.PackOrder = 1
+			d.PackName = "O"
+		}),
+	}
+	fieldMap := map[int][]int{0: {0}, 1: {0}}
+
+	sched := interleave(results, fieldMap, Config{Fields: 1, Positions: 4, Teams: 8, Rounds: 2, PackLayout: PackLayoutWeave})
+
+	expectBlockWaves(t, sched, map[int][]int{1: {1, 3}, 2: {2, 4}})
+	if waves := countWaves(sched); waves != 4 {
+		t.Errorf("waves = %d, want 4", waves)
+	}
+	owners := walkPackPattern(t, sched, func(team int) int {
+		if team < 4 {
+			return 1
+		}
+		return 2
+	})
+	if !slices.Equal(owners, []int{1, 1, 2, 2}) {
+		t.Errorf("owners = %v, want UUOO", owners)
+	}
+	for _, rd := range sched.Rounds {
+		for _, m := range rd.Matches {
+			if len(m.Placements) != 4 {
+				t.Errorf("wave has %d placements, want 4 (no cross-pack merge)", len(m.Placements))
+			}
+		}
+	}
+}
+
+func TestInterleave_WeaveWaveCountEqualsBlocks(t *testing.T) {
+	// The cost claim, pinned: same partition, both layouts, identical
+	// wave totals — the weave reorders numbers, it never spends
+	// extra waves (and blocks spend the break separately).
+	results, fieldMap := weaveHandResults(4, 3)
+	base := Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 4}
+
+	blocked := interleave(results, fieldMap, base)
+	woven := interleave(results, fieldMap, Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 4, PackLayout: PackLayoutWeave})
+
+	if countWaves(woven) != countWaves(blocked) {
+		t.Errorf("weave waves = %d, blocks waves = %d, want equal", countWaves(woven), countWaves(blocked))
+	}
+	if countWaves(woven) != 7 {
+		t.Errorf("waves = %d, want 7 (4 + 3)", countWaves(woven))
+	}
+	expectBlockWaves(t, blocked, map[int][]int{1: {1, 2, 3, 4}, 2: {5, 6, 7}})
+	expectBlockWaves(t, woven, map[int][]int{1: {1, 3, 5, 7}, 2: {2, 4, 6}})
+}
+
+func TestInterleave_WeaveWavesListIsExact(t *testing.T) {
+	// Waves must match the numbers the block's teams actually
+	// occupy: walk the waves in play order, number them from the
+	// concatenated block lists (the contract every consumer uses),
+	// and compare against each block's own report.
+	results, fieldMap := weaveHandResults(4, 2)
+	owner := func(team int) int {
+		if team < 4 {
+			return 1
+		}
+		return 2
+	}
+
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+	}{
+		{name: "blocks", cfg: Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 4}},
+		{name: "weave", cfg: Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 4, PackLayout: PackLayoutWeave}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sched := interleave(results, fieldMap, tc.cfg)
+
+			numbered := map[int]int{}
+			i := 0
+			for _, blk := range sched.PackBlocks {
+				for _, n := range blk.Waves {
+					numbered[i] = n
+					i++
+				}
+			}
+			owners := walkPackPattern(t, sched, owner)
+			if len(owners) != i {
+				t.Fatalf("walk waves = %d, numbering covers %d", len(owners), i)
+			}
+
+			occupied := map[int][]int{}
+			for wave, own := range owners {
+				occupied[own] = append(occupied[own], numbered[wave])
+			}
+			for _, blk := range sched.PackBlocks {
+				if !slices.Equal(occupied[blk.GroupID], blk.Waves) {
+					t.Errorf("block %d occupies %v, its Waves say %v",
+						blk.GroupID, occupied[blk.GroupID], blk.Waves)
+				}
+			}
+		})
+	}
+}
+
+func TestInterleave_WeaveMixedWidthsKeepSeatsUnique(t *testing.T) {
+	// Two packs of different sizes sharing a field under a weave:
+	// every wave belongs to one pack, no seat is used twice within a
+	// wave, and no placement is dropped.
+	results := []divResult{
+		handDivision(0, []int{0, 1}, []int{0}, 2, func(d *DivisionConfig) {
+			d.PackGroupID = 1
+		}),
+		handDivision(1, []int{2, 3, 4}, []int{0}, 2, func(d *DivisionConfig) {
+			d.PackGroupID = 2
+			d.PackOrder = 1
+		}),
+	}
+	fieldMap := map[int][]int{0: {0}, 1: {0}}
+
+	sched := interleave(results, fieldMap, Config{Fields: 1, Positions: 4, Teams: 5, Rounds: 2, PackLayout: PackLayoutWeave})
+
+	expectBlockWaves(t, sched, map[int][]int{1: {1, 3}, 2: {2, 4}})
+	total := 0
+	for _, rd := range sched.Rounds {
+		seen := make(map[Location]bool)
+		for _, m := range rd.Matches {
+			for loc := range m.Placements {
+				if seen[loc] {
+					t.Errorf("seat %s used twice in one wave", loc)
+				}
+				seen[loc] = true
+				total++
+			}
+		}
+	}
+	if total != 10 {
+		t.Errorf("placements = %d, want 10 (2 waves x 2 teams + 2 waves x 3 teams)", total)
 	}
 }
