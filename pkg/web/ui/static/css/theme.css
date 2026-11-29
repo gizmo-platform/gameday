@@ -136,6 +136,20 @@ body.has-docked-footer > .section {
     display: none;
 }
 
+/*
+ * A packing break: the match numbers a packing block reserves and leaves
+ * unplayed before its own block starts.  The band makes the pause read as
+ * planned rather than as matches that went missing.  --bulma-background is
+ * the muted surface token, and the print rules force it light, so the band
+ * looks the same on paper as it does on screen.
+ */
+.schedule-table tr.schedule-break td {
+    background-color: var(--bulma-background);
+    color: var(--bulma-text-strong);
+    font-weight: 600;
+    text-align: center;
+}
+
 @media print {
     body {
         font-size: small;

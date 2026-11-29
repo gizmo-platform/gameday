@@ -168,11 +168,14 @@ func (m *Module) scheduleGate(w http.ResponseWriter, r *http.Request, phase Game
 
 // scheduleRow is one match row of the schedule template
 // (views/game/schedule.p2).  Placements is keyed "<fieldID>-<positionID>".
+// A Break row carries no placements and stands in for a match number that
+// was reserved and left unplayed, which the template renders as a band.
 type scheduleRow struct {
 	Round      int
 	Match      int
 	Placements map[string]team.Team
 	Completed  bool
+	Break      bool
 }
 
 // scheduleSlot is one team's slot in a match, the input to
@@ -259,6 +262,27 @@ func buildScheduleRows(slots []scheduleSlot) []scheduleRow {
 	return rows
 }
 
+// insertBreakBands adds a band row wherever the match numbering skips.
+// Generation numbers waves densely except for the match numbers a packing
+// block reserves as a break, so a gap is a planned pause rather than lost
+// data. The band is display state only: nothing is stored for it, and a
+// push carries the gap without the label.
+func insertBreakBands(rows []scheduleRow) []scheduleRow {
+	if len(rows) < 2 {
+		return rows
+	}
+	out := make([]scheduleRow, 0, len(rows))
+	for i, row := range rows {
+		if i > 0 {
+			for gap := rows[i-1].Match + 1; gap < row.Match; gap++ {
+				out = append(out, scheduleRow{Round: row.Round, Match: gap, Break: true})
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 	gPhase := m.ws.StrToUint(chi.URLParam(r, "id"))
 
@@ -288,7 +312,7 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
-	schedule := buildScheduleRows(slots)
+	schedule := insertBreakBands(buildScheduleRows(slots))
 
 	phase, err := gorm.G[GamePhase](m.db.DB).
 		Where(&GamePhase{ID: gPhase}).
@@ -318,6 +342,9 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 		"fields":    fields,
 		"positions": positions,
 		"schedule":  schedule,
+		// A break band spans the whole grid; the template cannot do
+		// the column arithmetic itself.
+		"gridCols": 2 + len(fields)*len(positions),
 	}
 
 	switch r.URL.Query().Get("format") {
@@ -325,6 +352,9 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 		cw := csv.NewWriter(w)
 
 		for _, row := range schedule {
+			if row.Break {
+				continue
+			}
 			cFields := []string{}
 			for _, field := range fields {
 				for _, position := range positions {

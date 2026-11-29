@@ -28,6 +28,11 @@
         </thead>
         <tbody>
           {% for row in schedule %}
+            {% if row.Break %}
+            <tr class="schedule-break">
+              <td colspan="{{ gridCols }}">Break &mdash; no matches at {{ row.Match }}</td>
+            </tr>
+            {% else %}
             <tr>
               <td>{{ row.Round }}</td>
               <td>{{ row.Match }}</td>
@@ -43,6 +48,7 @@
                 {% endfor %}
               {% endfor %}
             </tr>
+            {% endif %}
           {% endfor %}
         </tbody>
       </table>
