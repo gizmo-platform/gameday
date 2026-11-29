@@ -1,0 +1,72 @@
+{% extends "../../../base.p2" %}
+
+{% block title %}Packing Group Edit{% endblock %}
+
+{% block content %}
+  <div class="box is-flex is-justify-content-center">
+    <div>
+    {% if error %}
+      <div class="notification is-danger is-light">{{ error }}</div>
+    {% endif %}
+    <form method="POST">
+      <div class="field">
+        <label for="group_name">Group Name</label>
+        <div class="control">
+          <input class="input" type="text" name="group_name" value="{{ group.Name }}" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="order">Order</label>
+        <div class="control">
+          <input class="input" type="number" name="order" value="{{ group.Order }}" />
+        </div>
+        <p class="help">Blocks play in order; ties break on the lowest member division ID.</p>
+      </div>
+
+      <div class="field">
+        <label for="break_before">Break Before</label>
+        <div class="control">
+          <input class="input" type="number" name="break_before" value="{{ group.BreakBefore }}" min="0" />
+        </div>
+        <p class="help">Match numbers reserved (but not played) before this block starts. 0 for none.</p>
+      </div>
+
+      <hr />
+      <p>Tick the divisions that belong in this block. A field selection narrows the division to that pinned field; leave it on "All pinned fields" to use everything the field form pins for it.</p>
+      <table class="table">
+        <tr>
+          <th>Division</th>
+          <th>In this group</th>
+          <th>Field</th>
+        </tr>
+        {% for row in rows %}
+          <tr>
+            <td>{{ row.Division.Name }}</td>
+            <td>
+              <input type="checkbox" name="division_id" value="{{ row.Division.ID }}"{% if row.Checked %} checked{% endif %} />
+            </td>
+            <td>
+              <span class="select">
+                <select name="field_{{ row.Division.ID }}">
+                  <option value="">All pinned fields</option>
+                  {% for pin in row.Pinned %}
+                    <option value="{{ pin.ID }}"{% if pin.ID == row.Selected %} selected{% endif %}>{{ pin.Name }}</option>
+                  {% endfor %}
+                </select>
+              </span>
+            </td>
+          </tr>
+        {% endfor %}
+      </table>
+
+      <div class="field">
+        <div class="control">
+          <button type="submit" class="button is-primary is-fullwidth">Save</button>
+        </div>
+      </div>
+    </form>
+    <a href="{{ pageBase }}">Back to packing groups</a>
+    </div>
+  </div>
+{% endblock %}

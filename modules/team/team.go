@@ -114,6 +114,13 @@ func New(scope string, db *db.DB, ws *web.Server, _ modules.ModuleDeps) *Module 
 		r.Post("/divisions/{division_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewUpsertDivision))
 		r.Post("/divisions/{division_id}/delete", m.ws.GuardRoute(pAdmin, m.uiViewDeleteDivision))
 
+		r.Get("/packing", m.uiViewListPackGroups)
+		r.Get("/packing/add", m.ws.GuardRoute(pAdmin, m.uiViewAddPackGroup))
+		r.Post("/packing/add", m.ws.GuardRoute(pAdmin, m.uiViewUpsertPackGroup))
+		r.Get("/packing/{pack_group_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewEditPackGroup))
+		r.Post("/packing/{pack_group_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewUpsertPackGroup))
+		r.Post("/packing/{pack_group_id}/delete", m.ws.GuardRoute(pAdmin, m.uiViewDeletePackGroup))
+
 		r.Get("/regions", m.uiViewListRegions)
 		r.Get("/regions/add", m.ws.GuardRoute(pAdmin, m.uiViewAddRegion))
 		r.Post("/regions/add", m.ws.GuardRoute(pAdmin, m.uiViewUpsertRegion))
@@ -226,6 +233,16 @@ func (m *Module) Migrate() error {
 		return err
 	}
 
+	// Packing groups hold operator state for schedule generation (see
+	// packing.go). The group migrates before its members so the foreign
+	// key target exists on Postgres.
+	if err := m.db.AutoMigrate(PackGroup{}); err != nil {
+		return err
+	}
+	if err := m.db.AutoMigrate(PackGroupMember{}); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -246,6 +263,9 @@ func (m *Module) NavList(prefix string) []web.NavElement {
 	}, {
 		Text:   "Divisions",
 		Target: path.Join(prefix, "/divisions"),
+	}, {
+		Text:   "Packing",
+		Target: path.Join(prefix, "/packing"),
 	}, {
 		Text:   "Regions",
 		Target: path.Join(prefix, "/regions"),

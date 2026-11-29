@@ -1,0 +1,64 @@
+{% extends "../../../base.p2" %}
+
+{% block title %}Packing Groups{% endblock %}
+
+{% block content %}
+  <div class="box is-flex is-justify-content-center">
+    <div>
+    <p>Packing groups keep the listed divisions' matches inside one block of waves during schedule generation. Divisions left out of every group pack freely with everything else, exactly as before.</p>
+    <br />
+    {% if unassigned %}
+      <div class="notification is-warning is-light">
+        Not in any packing group: {{ unassigned|join:", " }}.
+      </div>
+    {% endif %}
+    <hr />
+    {% if profile | hasPermission:"TEAM:ADMIN" %}
+      <div class="is-flex is-justify-content-center">
+        <a class="button is-primary" href="{{ pageBase }}/add">Add Packing Group</a>
+      </div>
+      <hr />
+    {% endif %}
+
+    {% if not rows %}
+      <p>All divisions share the default block, which is today's behavior.</p>
+    {% else %}
+      <table class="table">
+        <tr>
+          <th>ID</th>
+          <th>Name</th>
+          <th>Order</th>
+          <th>Break Before</th>
+          <th>Divisions</th>
+          {% if profile | hasPermission:"TEAM:ADMIN" %}
+            <th>Actions</th>
+          {% endif %}
+        </tr>
+        {% for row in rows %}
+          <tr>
+            <td>{{ row.ID }}</td>
+            <td>{{ row.Name }}</td>
+            <td>{{ row.Order }}</td>
+            <td>{% if row.BreakBefore %}{{ row.BreakBefore }} wave number{{ row.BreakBefore|pluralize }}{% else %}&mdash;{% endif %}</td>
+            <td>
+              {% for mem in row.Members %}
+                <div>{{ mem.DivisionName }}{% if mem.FieldNote %} <span class="tag is-info is-light">{{ mem.FieldNote }} only</span>{% endif %}</div>
+              {% empty %}
+                <span class="has-text-grey">No divisions yet</span>
+              {% endfor %}
+            </td>
+            {% if profile | hasPermission:"TEAM:ADMIN" %}
+              <td>
+                <a class="button" href="{{ pageBase }}/{{ row.ID }}/edit">Edit</a>
+                <form method="POST" action="{{ pageBase }}/{{ row.ID }}/delete" class="is-inline ml-2">
+                  <button type="submit" class="button is-danger is-light">Delete</button>
+                </form>
+              </td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </table>
+    {% endif %}
+    </div>
+  </div>
+{% endblock %}
