@@ -1,4 +1,5 @@
 *.db
+*.db.bak-*
 *.min.css
 gameday
 dist/

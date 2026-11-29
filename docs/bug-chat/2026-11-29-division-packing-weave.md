@@ -1,8 +1,8 @@
 # Packing layout: weaving packs wave by wave
 
 **Date:** 2026-11-29
-**Status:** design proposal, pending approval. No code written for it
-yet.
+**Status:** implemented 2026-11-29 (`PackLayout` + `numberBlockWaves` in
+`schedgen`, `pack_layout` select in the game module). Record below.
 **Area:** `pkg/schedgen` division interleave (`division.go`),
 `modules/game` schedule generation (`schedule.go`, `packing.go`) and its
 templates
@@ -258,3 +258,39 @@ gotchas found while doing it:
    blocks. The Wildcard target — a UIL-{L,M} block then a two-field Open
    block — may want a different partition, or no packing at all, under a
    weave. Needs a fresh look at the real board.
+
+## Implementation record (2026-11-29)
+
+Landed as planned, with the open questions answered as follows.
+
+- **Unequal packs: exhaust.** A short pack simply stops receiving waves
+  and the long pack continues back-to-back (`U O U O U U`). No idle
+  padding, no wasted match numbers.
+- **Pause in weave: none.** `BreakBefore` is inert when weaving; every
+  woven block reports `BreakBefore: 0` and the numbering stays dense.
+  The select-teams help line and the preview's layout note say so rather
+  than the schedule silently ignoring the authored break.
+- **Pack labels: none this cut.** The preview stays round-major, so pack
+  A's rows read 1,3,5,7 and pack B's 2,4,6,8 in the grid. Flattening the
+  preview to play order is the accepted follow-up if the operator wants
+  it.
+- **Where the mode lives: per generation.** A `pack_layout` select
+  (Blocks default / Weave) sits on the select-teams form, shown only
+  when the event has packing groups and the phase is division aware. It
+  travels through `generateDivisionSchedule` onto
+  `Schedule.Config.PackLayout`; nothing new is stored, so re-generating
+  is always free to change its mind.
+
+Mechanically, `numberBlockWaves` replaces the single cursor: blocks
+number contiguously as before, weave deals numbers round-robin across
+the blocks' remaining waves. `PackBlock.Waves` becomes the authoritative
+record of a block's numbers (min/max stay for compatibility), and every
+consumer that counted waves or walked numbering ranges
+(`flatMatchNumbers`, `packCostLine`, `packBlockSummary` in the game
+module) reads `Waves`, because a woven block's min..max range spans other
+blocks' numbers. The merged `Schedule.Rounds` walk stays block-major in
+both layouts, so the placement-writing loop, accept, the schedule page
+and the break-band logic are untouched; weave changed only which numbers
+waves receive. A golden test still pins the ungrouped merge byte-for-
+byte, and the blocks path is verified identical to the old cursor by the
+existing packing tests running unchanged.
