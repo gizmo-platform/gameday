@@ -1,6 +1,9 @@
 package schedgen
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // divResult holds a per-division sub-config and its generated schedule.
 type divResult struct {
@@ -155,23 +158,116 @@ func assignFieldsToDivisions(divisions []DivisionConfig, totalFields int, positi
 
 
 
-// interleave merges division schedules round-by-round. Local field indices
-// are remapped to global pinned field indices, and each match is tagged
-// with its DivisionID. Matches are greedily compacted when they use
-// non-overlapping fields, unless NoCompact is set.
-func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *Schedule {
-	// Find max rounds across all divisions.
-	maxRounds := 0
+// packBlockGroup is one packing block's membership as resolved from the
+// division configs.
+type packBlockGroup struct {
+	groupID     int
+	groupName   string
+	order       int
+	breakBefore int
+	results     []divResult
+}
+
+// partitionPackingBlocks groups division results by packing group and
+// orders the blocks by (PackOrder, PackGroupID). Divisions with no group
+// (PackGroupID 0) form the implicit default block, which carries no
+// order or break and sorts first among equal orders, so an event with no
+// packing configured keeps exactly the schedule it produced before
+// packing existed.
+func partitionPackingBlocks(results []divResult) []packBlockGroup {
+	byGroup := make(map[int]*packBlockGroup)
 	for _, r := range results {
-		if len(r.schedule.Rounds) > maxRounds {
-			maxRounds = len(r.schedule.Rounds)
+		gid := r.config.PackGroupID
+		blk, ok := byGroup[gid]
+		if !ok {
+			blk = &packBlockGroup{
+				groupID:     gid,
+				groupName:   r.config.PackName,
+				order:       r.config.PackOrder,
+				breakBefore: r.config.PackBreak,
+			}
+			byGroup[gid] = blk
 		}
+		blk.results = append(blk.results, r)
+	}
+	// The implicit block has no stored row that could carry an order
+	// or a break, so anything the caller set on those fields is
+	// ignored.
+	if ungrouped, ok := byGroup[0]; ok {
+		ungrouped.order = 0
+		ungrouped.breakBefore = 0
+		ungrouped.groupName = ""
 	}
 
+	blocks := make([]packBlockGroup, 0, len(byGroup))
+	for _, blk := range byGroup {
+		blocks = append(blocks, *blk)
+	}
+	sort.Slice(blocks, func(i, j int) bool {
+		if blocks[i].order != blocks[j].order {
+			return blocks[i].order < blocks[j].order
+		}
+		return blocks[i].groupID < blocks[j].groupID
+	})
+	return blocks
+}
+
+// interleave merges division schedules block-by-block. Local field
+// indices are remapped to global pinned field indices, and each match is
+// tagged with its DivisionID. Matches are greedily compacted when they
+// use non-overlapping fields, unless NoCompact is set.
+//
+// Packing groups partition the day: divisions sharing a PackGroupID are
+// packed as one block, and the blocks are emitted sequentially in
+// (PackOrder, PackGroupID) order so matches never merge across a block
+// boundary. A block's PackBreak reserves match numbers before the block:
+// the numbers are consumed but no rows are created, so the gap reads as
+// a planned pause on the board. When no division is packed, the output
+// is identical to the single-block behavior that predates packing.
+func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *Schedule {
 	// Total teams across all divisions.
 	totalTeams := 0
 	for _, r := range results {
 		totalTeams += len(r.config.TeamIndices)
+	}
+
+	blocks := partitionPackingBlocks(results)
+
+	var allRounds []Round
+	var packBlocks []PackBlock
+	// Match numbers consumed by earlier blocks, breaks included, so
+	// later blocks' numbering leaves the gaps in place.
+	consumed := 0
+	for _, blk := range blocks {
+		rounds := interleaveRounds(blk.results, fieldMap)
+
+		waves := 0
+		for _, rd := range rounds {
+			waves += len(rd.Matches)
+		}
+		if waves == 0 {
+			// A block with no matches cannot be pointed at on a
+			// board, so its break has nothing to separate either.
+			continue
+		}
+
+		divisionIDs := make([]int, 0, len(blk.results))
+		for _, r := range blk.results {
+			divisionIDs = append(divisionIDs, r.config.ID)
+		}
+		sort.Ints(divisionIDs)
+
+		first := consumed + blk.breakBefore + 1
+		consumed = first + waves - 1
+		allRounds = append(allRounds, rounds...)
+		packBlocks = append(packBlocks, PackBlock{
+			GroupID:     blk.groupID,
+			GroupName:   blk.groupName,
+			DivisionIDs: divisionIDs,
+			FirstMatch:  first,
+			LastMatch:   consumed,
+			BreakBefore: blk.breakBefore,
+		})
 	}
 
 	interleaved := &Schedule{
@@ -179,11 +275,45 @@ func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *
 			Fields:    globalCfg.Fields,
 			Positions: globalCfg.Positions,
 			Teams:     totalTeams,
-			Rounds:    maxRounds,
+			Rounds:    len(allRounds),
 		},
-		Rounds:        make([]Round, maxRounds),
+		Rounds:        allRounds,
 		RoundsDynamic: false,
 		Interleaved:   true,
+	}
+
+	// A lone default block is the legacy pre-packing behavior, so
+	// PackBlocks stays empty and callers can tell "packing not
+	// involved" from "packing happened to agree". A run that had real
+	// groups still reports even when empty members left only one
+	// block standing.
+	grouped := len(blocks) > 1 || (len(packBlocks) > 0 && packBlocks[0].GroupID != 0)
+	if len(packBlocks) > 0 && grouped {
+		// Report what the same divisions cost packed flat,
+		// because blocking a legal merge can lengthen the day and
+		// the operator should see that cost.
+		ungroupedWaves := 0
+		for _, rd := range interleaveRounds(results, fieldMap) {
+			ungroupedWaves += len(rd.Matches)
+		}
+		for i := range packBlocks {
+			packBlocks[i].UngroupedWaves = ungroupedWaves
+		}
+		interleaved.PackBlocks = packBlocks
+	}
+
+	return interleaved
+}
+
+// interleaveRounds runs the per-round collect, flatten, and first-fit
+// packing for one set of divisions and returns the rounds it produced.
+func interleaveRounds(results []divResult, fieldMap map[int][]int) []Round {
+	// Find max rounds across all divisions.
+	maxRounds := 0
+	for _, r := range results {
+		if len(r.schedule.Rounds) > maxRounds {
+			maxRounds = len(r.schedule.Rounds)
+		}
 	}
 
 	// Build a lookup for NoCompact flags.
@@ -193,6 +323,8 @@ func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *
 			noCompact[r.config.ID] = true
 		}
 	}
+
+	rounds := make([]Round, maxRounds)
 
 	for round := 0; round < maxRounds; round++ {
 		teamAppearances := make(map[int]int)
@@ -323,11 +455,11 @@ func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *
 			}
 		}
 
-		interleaved.Rounds[round] = Round{
+		rounds[round] = Round{
 			Matches:         compacted,
 			TeamAppearances: teamAppearances,
 		}
 	}
 
-	return interleaved
+	return rounds
 }

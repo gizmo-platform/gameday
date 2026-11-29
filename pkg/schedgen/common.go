@@ -138,6 +138,20 @@ type DivisionConfig struct {
 	Rounds      int   // Optional per-division round count (0 = use global Rounds)
 	TeamIndices []int // Team indices belonging to this division
 	NoCompact   bool  // When true, matches won't be compacted with other divisions
+
+	// PackingGroupID is the packing group this division belongs to
+	// (0 = the implicit default block). Divisions sharing a group
+	// pack their matches into one contiguous run of waves.
+	PackGroupID int
+	// PackOrder orders the packing blocks through the day (lower
+	// runs earlier; ties break on the group ID).
+	PackOrder int
+	// PackBreak reserves that many match numbers before the
+	// division's block, consumed as a gap and left unplayed.
+	PackBreak int
+	// PackName is the block's human-readable name for reports and
+	// previews.
+	PackName string
 }
 
 // Schedule binds all the base types used by different schedules.
@@ -192,6 +206,29 @@ type Schedule struct {
 	// WidthReason is the reason for a narrowed match width, empty
 	// otherwise.
 	WidthReason string
+
+	// PackBlocks describes the packing-group blocks of an interleaved
+	// schedule in the order they were emitted. It is empty when the
+	// schedule was generated as one ungrouped block, which is today's
+	// packing behavior.
+	PackBlocks []PackBlock
+}
+
+// PackBlock describes one contiguous run of waves in the final schedule
+// that belongs to a single packing group. FirstMatch and LastMatch are
+// one-based global match numbers in the final numbering, break gaps
+// included, so consumers can number their rows to match the board
+// without re-deriving the packing rules. UngroupedWaves reports how many
+// waves the same divisions would have needed packed together flat, which
+// keeps the cost of blocking merges visible to the operator.
+type PackBlock struct {
+	GroupID        int
+	GroupName      string
+	DivisionIDs    []int
+	FirstMatch     int
+	LastMatch      int
+	BreakBefore    int
+	UngroupedWaves int
 }
 
 // Location represents a Field and Position on that field as a unique
