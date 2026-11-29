@@ -783,8 +783,9 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 	}
 
 	var s *schedgen.Schedule
+	var packingWarnings []string
 	if phase.DivisionAware {
-		s, err = generateDivisionSchedule(r, m.db.DB, c, fields, teams, positions)
+		s, packingWarnings, err = generateDivisionSchedule(r, m.db.DB, c, fields, teams, positions, m.divisionPacking(r.Context()))
 	} else {
 		s, err = schedgen.GenerateSchedule(r.FormValue("schedule_type"), c)
 	}
@@ -792,6 +793,10 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 		slog.Error("Error generating schedule", "error", err)
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
+	}
+	packingWarnings = append(packingWarnings, bracketizationWarnings(phase.Role, fields)...)
+	for _, warning := range packingWarnings {
+		slog.Warn("Schedule packing", "warning", warning)
 	}
 	s.Score()
 	if err := s.Validate(); err != nil {
@@ -806,8 +811,20 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 
 	cid := m.selectedContestID(r.Context())
 
+	// Match numbers come from the schedule's own blocks: dense from 1
+	// for an ungrouped schedule, and each packing block keeping its own
+	// contiguous range so a break's reserved numbers stay empty. The old
+	// per-round arithmetic assumed every round held the same number of
+	// matches, which blocks and breaks do not honor.
+	matchNumbers := flatMatchNumbers(s)
+	wave := 0
 	for rNum, round := range s.Rounds {
-		for mNum, match := range round.Matches {
+		for _, match := range round.Matches {
+			matchNo := wave + 1
+			if wave < len(matchNumbers) {
+				matchNo = matchNumbers[wave]
+			}
+			wave++
 			for fNum, field := range fields {
 				for pNum, position := range positions {
 					tID := match.Team(fNum, pNum)
@@ -817,7 +834,7 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 					t := teams[tID]
 					mp := MatchPlacement{
 						Round:      rNum,
-						Match:      mNum + rNum*len(round.Matches) + 1,
+						Match:      matchNo,
 						PhaseID:    CandidatePhase,
 						TeamID:     t.ID,
 						FieldID:    field.ID,
@@ -840,6 +857,12 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 		"teams":     teams,
 		"fields":    fields,
 		"positions": positions,
+		// The preview numbers its waves the same way the placements
+		// were numbered, so the board and the rows agree.
+		"matchNumbers":    roundMatchNumbers(s),
+		"packBlocks":      packBlockSummary(s, fields, divisionNames(teams)),
+		"packCost":        packCostLine(s),
+		"packingWarnings": packingWarnings,
 		// The accept form posts to a relative URL, which drops the
 		// query string, so the override has to travel as a form field
 		// for it to reach the accept gate.
@@ -849,58 +872,25 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 	m.ws.DoTemplate(w, r, "views/game/schedule_preview.p2", ctx)
 }
 
-func generateDivisionSchedule(r *http.Request, db *gorm.DB, c schedgen.Config, fields []Field, teams []team.Team, positions []FieldPosition) (*schedgen.Schedule, error) {
+// generateDivisionSchedule builds the per-division configs for a
+// division-aware phase, applying the packing plan, and hands them to the
+// interleaving generator. The returned warnings describe the packing plan
+// as it was applied; they are the operator's notice that a plan could not
+// do what it said, rather than a silently different schedule.
+func generateDivisionSchedule(r *http.Request, db *gorm.DB, c schedgen.Config, fields []Field, teams []team.Team, positions []FieldPosition, packing map[uint]team.DivisionPacking) (*schedgen.Schedule, []string, error) {
 	_ = db
 	_ = positions
 
-	// Build divisionFields map: divisionID -> []0-based field indices
-	divisionFields := make(map[uint][]int)
-	for i, f := range fields {
-		for _, div := range f.Divisions {
-			divisionFields[div.ID] = append(divisionFields[div.ID], i)
-		}
-	}
-
-	// Build divisionTeams map: divisionID -> []0-based team indices
-	divisionTeams := make(map[uint][]int)
-	for i, t := range teams {
-		if t.DivisionID > 0 {
-			divisionTeams[t.DivisionID] = append(divisionTeams[t.DivisionID], i)
-		}
-	}
-
-	// Build divisionNoCompact map: divisionID -> NoCompact flag
-	divisionNoCompact := make(map[uint]bool)
-	for _, t := range teams {
-		if t.DivisionID > 0 {
-			divisionNoCompact[t.DivisionID] = t.Division.NoCompact
-		}
-	}
-
-	// Build DivisionConfig slice for all divisions that have teams.
-	// Fields may be empty (auto-assigned later) or explicitly pinned.
-	divConfigs := make([]schedgen.DivisionConfig, 0, len(divisionTeams))
-	for divID, teamIndices := range divisionTeams {
-		divConfigs = append(divConfigs, schedgen.DivisionConfig{
-			ID:          int(divID),
-			Fields:      divisionFields[divID],
-			Rounds:      0, // Use global rounds
-			TeamIndices: teamIndices,
-			NoCompact:   divisionNoCompact[divID],
-		})
-	}
-
-	// Sort for deterministic output
-	sort.Slice(divConfigs, func(i, j int) bool {
-		return divConfigs[i].ID < divConfigs[j].ID
-	})
+	divConfigs, warnings := buildDivisionConfigs(fields, teams, packing)
 
 	// Fallback to flat scheduling if no division configs
 	if len(divConfigs) == 0 {
-		return schedgen.GenerateSchedule(r.FormValue("schedule_type"), c)
+		s, err := schedgen.GenerateSchedule(r.FormValue("schedule_type"), c)
+		return s, warnings, err
 	}
 
-	return schedgen.GenerateDivisionSchedule(r.FormValue("schedule_type"), c, divConfigs)
+	s, err := schedgen.GenerateDivisionSchedule(r.FormValue("schedule_type"), c, divConfigs)
+	return s, warnings, err
 }
 
 // widthOptionRow is one selectable match width for the schedule form.

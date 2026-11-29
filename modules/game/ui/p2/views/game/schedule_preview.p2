@@ -15,7 +15,42 @@
         fixed match width on the previous page to override this.
       </div>
       {% endif %}
+      {% for warning in packingWarnings %}
+      <div class="notification is-warning is-light">
+        {{ warning }}
+      </div>
+      {% endfor %}
     </div>
+    {% if packBlocks %}
+    <div class="is-flex is-justify-content-center">
+      <table class="table">
+        <tr>
+          <th colspan="6">Packing Blocks</th>
+        </tr>
+        <tr>
+          <th>Group</th>
+          <th>Divisions</th>
+          <th>Fields used</th>
+          <th>Matches</th>
+          <th>Break before</th>
+          <th>Waves</th>
+        </tr>
+        {% for block in packBlocks %}
+        <tr>
+          <td>{{ block.Group }}</td>
+          <td>{{ block.Divisions }}</td>
+          <td>{{ block.Fields }}</td>
+          <td>{{ block.FirstMatch }}&ndash;{{ block.LastMatch }}</td>
+          <td>{{ block.BreakBefore }}</td>
+          <td>{{ block.Waves }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+    {% if packCost %}
+    <div class="notification is-info is-light">{{ packCost }}</div>
+    {% endif %}
+    {% endif %}
     <div class="is-flex is-justify-content-center">
       <table class="table">
         <tr>
@@ -101,10 +136,11 @@
           </thead>
           <tbody>
           {% for round in schedule.Rounds %}
+          {% with roundNumbers=matchNumbers[forloop.Counter0] %}
           {% for match in round.Matches %}
+          {% with matchNum=roundNumbers[forloop.Counter0] %}
           <tr>
             <td>{{ forloop.Parentloop.Counter }}</td>
-            {% set matchNum = forloop.Counter + (forloop.Parentloop.Counter0 * round.Matches|length) %}
             <td>{{ matchNum }}</td>
             {% for field in fields %}
             {% for position in positions %}
@@ -116,7 +152,9 @@
             {% endfor %}
             {% endfor %}
           </tr>
+          {% endwith %}
           {% endfor %}
+          {% endwith %}
           {% endfor %}
           </tbody>
         </table>

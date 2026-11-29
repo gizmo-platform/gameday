@@ -418,6 +418,10 @@ type CloudScorecardValue struct {
 
 type TeamModule interface {
 	ListTeams(context.Context, team.Team) ([]team.Team, error)
+	// DivisionPacking reports the packing plan keyed by division ID, so
+	// generation can lay the divisions out in the blocks the operator
+	// authored. Divisions in no group are absent from the map.
+	DivisionPacking(context.Context) (map[uint]team.DivisionPacking, error)
 }
 
 type Module struct {
