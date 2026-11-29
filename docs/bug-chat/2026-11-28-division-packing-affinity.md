@@ -1,7 +1,8 @@
 # Packing groups: authoring which divisions share a wave
 
 **Date:** 2026-11-28
-**Status:** implementation plan, pending approval
+**Status:** implemented and merged to the branch; this file is now a
+record of the design and the decisions taken
 **Area:** `modules/team` (new tables + CRUD UI), `pkg/schedgen` division
 interleave (`division.go`), `modules/game` schedule generation
 (`schedule.go`), schedule templates
@@ -416,6 +417,49 @@ Full bar: `go build ./... && go test ./...`, plus all seven
 6. docs: AGENTS.md (new `#### Packing Groups` subsection under
    Division-Aware Scheduling, coverage + Location entries), this file
    moved from plan to record.
+
+## Deviations from the plan
+
+Everything above was built as designed; six details differ from the
+letter of the plan and are recorded so a later reader does not look
+for something that is not there.
+
+1. The ungrouped golden regression test is
+   `TestInterleave_UngroupedGolden` in `pkg/schedgen/packing_test.go`,
+   not in `division_test.go`. All the new schedgen tests landed in a
+   dedicated `packing_test.go` alongside the existing `TestInterleave_*`
+   family rather than being spread between two files.
+2. The preview template reads the match numbers through two chained
+   `{% with %}` tags (`roundNumbers`, then `matchNum`). Pongo2 cannot
+   parse a double subscript (`{{ matchNumbers[a][b] }}`) and has no
+   `{% set %}`, so the nesting is the only way to index a list of
+   lists in the template.
+3. The schedule page's break band spans `{{ gridCols }}` columns,
+   computed in Go in `uiViewPhaseSchedule` rather than derived in the
+   template, because the colspan needs `2 + fields × positions` and
+   pongo2 arithmetic on the two separate context lists is not worth it.
+4. Break bands are inserted by `insertBreakBands` **before** the
+   completed-match filter runs, and every synthetic band row carries
+   `Completed: false`, so a break inside the active phase survives the
+   filter. They are skipped by the CSV export and never reach the
+   cloud (accepted cosmetic difference: the cloud's pushed schedule
+   has the same numbering gaps but no visible band).
+5. `packCostLine` reads the **first non-zero** `UngroupedWaves` it
+   finds while summing rather than `PackBlocks[0].UngroupedWaves`.
+   `pkg/schedgen` stores the figure on every block, so the two agree
+   today, but the positional read would silently print nothing if the
+   first block ever carried a zero.
+6. Two extras the plan did not list: `TestPackGroupBreakClamp` in
+   `modules/team/packing_test.go` pins the `break_before` clamping
+   rules (over the bound → `maxPackBreak`, negative or unparseable →
+   0), and the game module emits a third warning the plan only
+   implied — a pack group whose members' field pins collide — naming
+   both divisions and the shared field.
+
+A test-writing note worth keeping: the implicit (ungrouped) group
+sorts **first**, at order 0, not last. That is intentional and already
+asserted by `TestInterleave_MixedGroupedAndUngrouped`; the threading
+test's first draft assumed otherwise.
 
 ## Application to the live event (after approval + implementation)
 
