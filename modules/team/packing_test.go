@@ -300,3 +300,45 @@ func TestDivisionPackingMap(t *testing.T) {
 		t.Error("unassigned division appears in the packing map")
 	}
 }
+
+// TestPackGroupBreakClamp covers the bound on a typed break: a value over
+// maxPackBreak is clamped rather than refused, so one mistyped entry
+// cannot blank a large stretch of the board's numbering, and a negative
+// entry becomes no break rather than a block that starts before the day.
+func TestPackGroupBreakClamp(t *testing.T) {
+	m, d := newTestModule(t)
+
+	tests := []struct {
+		name  string
+		slug  string
+		value string
+		want  int
+	}{
+		{name: "within the bound stores as typed", slug: "typed", value: "2", want: 2},
+		{name: "over the bound clamps", slug: "high", value: "999", want: maxPackBreak},
+		{name: "negative becomes no break", slug: "negative", value: "-5", want: 0},
+		{name: "not a number becomes no break", slug: "gibberish", value: "soon", want: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// A division belongs to one group, so each case needs
+			// its own; the clash refusal is covered separately.
+			div := seedPackDivision(t, d, "Clamp "+tc.slug, 0)
+
+			form := "group_name=Break-" + tc.slug + "&order=1&break_before=" + tc.value +
+				"&division_id=" + strconv.FormatUint(uint64(div.ID), 10)
+			code, body := routerReq(t, m, adminContext(), http.MethodPost, "/ui/mod/team/packing/add", form)
+			if code != http.StatusSeeOther {
+				t.Fatalf("POST /packing/add = %d, want 303: %s", code, body)
+			}
+
+			groups, err := gorm.G[PackGroup](d.DB).Where("name = ?", "Break-"+tc.slug).Find(context.Background())
+			if err != nil || len(groups) != 1 {
+				t.Fatalf("groups after add = %+v (err %v), want exactly one", groups, err)
+			}
+			if groups[0].BreakBefore != tc.want {
+				t.Errorf("stored break = %d, want %d", groups[0].BreakBefore, tc.want)
+			}
+		})
+	}
+}
