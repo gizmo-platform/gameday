@@ -400,6 +400,14 @@ func TestAwardsPageRenders(t *testing.T) {
 			t.Errorf("awards page missing %q", want)
 		}
 	}
+
+	// Every ranking table (podium and full ranking) shares one fixed
+	// column plan, so the columns line up from award to award.
+	tables := strings.Count(body, `class="table is-narrow is-fullwidth awards-ranking" style="table-layout: fixed;"`)
+	plans := strings.Count(body, `<colgroup><col style="width: 4em" /><col style="width: 10em" /><col /><col style="width: 7em" /></colgroup>`)
+	if tables < 2 || plans != tables {
+		t.Errorf("ranking tables = %d with %d column plans, want every ranking table to carry the shared plan", tables, plans)
+	}
 }
 
 func TestAwardsPageEmpty(t *testing.T) {

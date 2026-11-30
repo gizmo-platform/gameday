@@ -3,6 +3,11 @@
 {% block title %}BEST Awards{% endblock %}
 
 {% block content %}
+  {% comment %}
+  Every ranking table shares one fixed column plan: Rank, Division and
+  Score get set widths and Team takes the rest, so the columns line up
+  from one award to the next however long the names in each table are.
+  {% endcomment %}
   <div class="box is-flex is-justify-content-center">
     <div>
     <p>Award rankings by category. When the game is division aware, the BEST Award and Game Award show one ranking per division; the notebook, marketing, poster, and video awards are always ranked across the whole contest. The top three ranks are shown, with the full ranking available below. Ties share a rank.</p>
@@ -24,7 +29,8 @@
 
         {% if award.Groups %}
           {% for group in award.Groups %}
-            <table class="table is-narrow is-fullwidth">
+            <table class="table is-narrow is-fullwidth awards-ranking" style="table-layout: fixed;">
+              <colgroup><col style="width: 4em" /><col style="width: 10em" /><col /><col style="width: 7em" /></colgroup>
               <tr>
                 <th>Rank</th>
                 <th>Division</th>
@@ -43,7 +49,8 @@
             {% if group.More %}
             <details>
               <summary class="is-size-7 has-text-grey">Full ranking</summary>
-              <table class="table is-narrow is-fullwidth">
+              <table class="table is-narrow is-fullwidth awards-ranking" style="table-layout: fixed;">
+                <colgroup><col style="width: 4em" /><col style="width: 10em" /><col /><col style="width: 7em" /></colgroup>
                 <tr>
                   <th>Rank</th>
                   <th>Division</th>
