@@ -5,7 +5,7 @@
 {% block content %}
   <div class="box is-flex is-justify-content-center">
     <div>
-    <p>Award rankings by category. Division-aware awards show one ranking per division; the top three ranks are shown, with the full ranking available below. Ties share a rank.</p>
+    <p>Award rankings by category. When the game is division aware, the BEST Award and Game Award show one ranking per division; the notebook, marketing, poster, and video awards are always ranked across the whole contest. The top three ranks are shown, with the full ranking available below. Ties share a rank.</p>
     <br />
     <hr />
 

@@ -133,10 +133,13 @@ func (s bestCategoryScorer) Score(ctx context.Context, teams []team.Team) (map[u
 
 // awardDefinitions returns the registry of awards, in display order.
 // To add a new award, append one Award here.  To add a new metric,
-// implement a Scorer and reference it from an Award.  Whether an award
-// is ranked per division or overall is driven by the game module:
-// awards are division aware when any phase in the game is.  The BEST
-// Award's Robot Performance points follow the same grouping.
+// implement a Scorer and reference it from an Award.  Only the BEST
+// Award and the Game Award can be given per division.  The BEST Award is
+// division aware when any phase in the game is (the game module decides),
+// and its Robot Performance points follow the same grouping; the Game
+// Award follows the final phase's own division split.  The judged
+// category awards (notebook, marketing, poster, video) are always one
+// overall ranking across the whole contest, whatever the game does.
 func (m *Module) awardDefinitions() []Award {
 	divisionAware := m.divisionAware()
 
@@ -158,36 +161,32 @@ func (m *Module) awardDefinitions() []Award {
 			Order:       1,
 		},
 		{
-			Key:           "notebook",
-			Name:          "Best Notebook",
-			Description:   "Highest notebook score.",
-			Scorer:        bestCategoryScorer{db: m.db, key: "notebook"},
-			DivisionAware: divisionAware,
-			Order:         2,
+			Key:         "notebook",
+			Name:        "Best Notebook",
+			Description: "Highest notebook score.",
+			Scorer:      bestCategoryScorer{db: m.db, key: "notebook"},
+			Order:       2,
 		},
 		{
-			Key:           "marketing",
-			Name:          "Best Marketing",
-			Description:   "Highest marketing score.",
-			Scorer:        bestCategoryScorer{db: m.db, key: "marketing"},
-			DivisionAware: divisionAware,
-			Order:         3,
+			Key:         "marketing",
+			Name:        "Best Marketing",
+			Description: "Highest marketing score.",
+			Scorer:      bestCategoryScorer{db: m.db, key: "marketing"},
+			Order:       3,
 		},
 		{
-			Key:           "poster",
-			Name:          "Best Poster",
-			Description:   "Highest poster score.",
-			Scorer:        bestCategoryScorer{db: m.db, key: "poster"},
-			DivisionAware: divisionAware,
-			Order:         4,
+			Key:         "poster",
+			Name:        "Best Poster",
+			Description: "Highest poster score.",
+			Scorer:      bestCategoryScorer{db: m.db, key: "poster"},
+			Order:       4,
 		},
 		{
-			Key:           "video",
-			Name:          "Best Video",
-			Description:   "Highest video score.",
-			Scorer:        bestCategoryScorer{db: m.db, key: "video"},
-			DivisionAware: divisionAware,
-			Order:         5,
+			Key:         "video",
+			Name:        "Best Video",
+			Description: "Highest video score.",
+			Scorer:      bestCategoryScorer{db: m.db, key: "video"},
+			Order:       5,
 		},
 	}
 }
