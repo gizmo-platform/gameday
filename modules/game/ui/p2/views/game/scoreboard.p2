@@ -2,7 +2,29 @@
 
 {% block title %}Phase Scoreboard{% endblock %}
 
+{% block head %}
+<style>
+  #board-title { text-align: center; padding-top: 2vh; }
+  #board-title .board-heading { font-size: 6vh; font-weight: 700; line-height: 1.15; }
+  #board-title .board-progress { font-size: 2.5vh; opacity: 0.7; min-height: 3vh; }
+  .board-message { font-size: 4vh; text-align: center; padding-top: 10vh; }
+  /* Tight cells so the title plus a full page of rows fit one screen. */
+  #scoreboard th, #scoreboard td { padding: 0.3em 0.75em; }
+</style>
+{% endblock %}
+
 {% block content %}
+{% comment %}
+The board always names the phase (and division) it is showing: a board
+opened without ?phase= follows the active phase, and when that phase has
+no scores yet an untitled empty board looked like a broken ?division=
+filter.  ?by=division cycles through one table per division with
+scores, ranked from 1 within it; ?division=<name or ID> pins one.
+{% endcomment %}
+<div id="board-title">
+  <div class="board-heading" id="board-heading"></div>
+  <div class="board-progress" id="board-progress"></div>
+</div>
 <div class="is-flex is-justify-content-center">
     <div id="scorebox"></div>
 </div>
@@ -15,21 +37,21 @@
         <th>Rank</th>
         <th>Score</th>
         <th>Team</th>
-        <th>Division</th>
+        {{^division}}<th>Division</th>{{/division}}
       </tr>
     </thead>
     <tbody>
-      {{#scores}}
+      {{#rows}}
       <tr>
         <td> {{ Rank }}</td>
         <td> {{ Score }}</td>
         <td> {{ Team.Name }}</td>
-        <td> {{ Team.Division.Name }}</td>
+        {{^division}}<td> {{ Team.Division.Name }}</td>{{/division}}
       </tr>
-      {{/scores}}
-      {{^scores}}
+      {{/rows}}
+      {{^rows}}
       <tr><td colspan="4">No Scores for Phase</td></tr>
-      {{/scores}}
+      {{/rows}}
     </tbody>
   </table>
 </script>
@@ -39,91 +61,105 @@
 <script>
  const boardTemplate = document.getElementById('tpl-board').innerHTML;
  const boardContainer = document.getElementById('scorebox');
+ const headingEl = document.getElementById('board-heading');
+ const progressEl = document.getElementById('board-progress');
 
  const pageSize = 10;
  const dwellPerRow = 750;
  const minPageDwell = 2000;
+ const idleRetry = 5000;
 
- let currentPage = 1;
- let maxPage = 1;
- let cycles = 0;
- let maxCycles = 2;
- let pageDwell = 1000;
+ // slides is the flat list the board cycles through: every group cut
+ // into pages of pageSize rows.  It is rebuilt after each full pass so
+ // a division cycle is never cut off part way by a refetch.
+ let slides = [];
+ let slideIndex = 0;
 
- async function fetchScores() {
-     try {
-         const resp = await fetch('/ui/mod/game/scoreboard/data' + window.location.search);
-         if (!resp.ok) {
-             throw new Error(`HTTP error! status: ${resp.status}`);
+ function buildSlides(data) {
+     const out = [];
+     const groups = data.groups || [];
+     groups.forEach((group, gi) => {
+         const rows = group.rows || [];
+         const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+         for (let p = 0; p < pages; p++) {
+             out.push({
+                 phase: data.phase || '',
+                 division: group.division || '',
+                 groupNum: gi + 1,
+                 groupCount: groups.length,
+                 page: p + 1,
+                 pages: pages,
+                 rows: rows.slice(p * pageSize, (p + 1) * pageSize),
+             });
          }
+     });
+     return out;
+ }
 
-         const data = await resp.json();
+ function showTitle(phase, division, progress) {
+     headingEl.textContent = division ? `${phase} — ${division}` : phase;
+     progressEl.textContent = progress;
+ }
 
-         if (data.hidden) {
-             boardContainer.innerHTML = `<div class="hidden-message">${data.message || 'Scores are currently hidden for this phase.'}</div>`;
+ function showSlide(slide) {
+     const parts = [];
+     if (slide.division && slide.groupCount > 1) {
+         parts.push(`Division ${slide.groupNum} of ${slide.groupCount}`);
+     }
+     if (slide.pages > 1) {
+         parts.push(`Page ${slide.page} of ${slide.pages}`);
+     }
+     showTitle(slide.phase, slide.division, parts.join(' · '));
+     boardContainer.innerHTML = Mustache.render(boardTemplate, slide);
+     return Math.max(minPageDwell, dwellPerRow * slide.rows.length);
+ }
+
+ function showMessage(phase, message) {
+     showTitle(phase || '', '', '');
+     const div = document.createElement('div');
+     div.className = 'board-message hidden-message';
+     div.textContent = message;
+     boardContainer.replaceChildren(div);
+ }
+
+ async function fetchBoard() {
+     const resp = await fetch('/ui/mod/game/scoreboard/data' + window.location.search);
+     if (!resp.ok) {
+         throw new Error(`HTTP error! status: ${resp.status}`);
+     }
+     return resp.json();
+ }
+
+ // tick is the board's only timer: it shows the next slide and
+ // schedules itself for that slide's dwell, refetching once every slide
+ // has been shown (or when there is nothing to show).
+ async function tick() {
+     if (slideIndex >= slides.length) {
+         slideIndex = 0;
+         try {
+             const data = await fetchBoard();
+             if (data.hidden || !(data.groups || []).length) {
+                 slides = [];
+                 showMessage(data.phase, data.message || 'No Scores for Phase');
+                 setTimeout(tick, idleRetry);
+                 return;
+             }
+             slides = buildSlides(data);
+         } catch (error) {
+             console.error('Error fetching data:', error);
+             setTimeout(tick, idleRetry);
              return;
          }
-
-         const rendered = Mustache.render(boardTemplate, {'scores': data});
-         boardContainer.innerHTML = rendered;
-         const tbl = document.getElementById('scoreboard');
-         maxPage = Math.ceil(tbl.tBodies[0].rows.length / pageSize);
-         changePage(0);
-     } catch (error) {
-         console.error('Error fetching data:', error);
      }
- }
-
- function changePage(page) {
-     // Validate page number
-     if (page < 1) page = 1;
-     if (page > maxPage) page = maxPage;
-     currentPage = page;
-
-     const tbl = document.getElementById('scoreboard');
-     const startIndex = (currentPage - 1) * pageSize;
-     let endIndex = startIndex + pageSize;
-
-     if (endIndex > tbl.tBodies[0].rows.length) {
-         endIndex = tbl.tBodies[0].rows.length;
-     }
-     pageDwell = dwellPerRow * (endIndex - startIndex);
-     if (pageDwell < minPageDwell) {
-         pageDwell = minPageDwell;
-     }
-
-     // Hide all rows, then show only rows for the current page
-     for (let i = 0; i < tbl.tBodies[0].rows.length; i++) {
-         // Set display to 'none' to hide rows outside the current range
-         tbl.tBodies[0].rows[i].style.display = (i >= startIndex && i < endIndex) ? '' : 'none';
-     }
- }
-
- function cycleBoard() {
-     const tbl = document.getElementById('scoreboard');
-     if (!tbl) {
-         /* Board is hidden — re-fetch and re-schedule the cycle so we
-            pick up when scores become visible again. */
-         setTimeout(fetchScores, 5000);
-         setTimeout(cycleBoard, 5000);
+     if (!slides.length) {
+         setTimeout(tick, idleRetry);
          return;
      }
-
-     if (currentPage + 1 > maxPage) {
-         changePage(1);
-     } else {
-         changePage(currentPage+1);
-     }
-     if (cycles > maxCycles) {
-         cycles = 0;
-         fetchScores();
-     }
-     cycles++;
-
-     setTimeout(cycleBoard, pageDwell)
+     const dwell = showSlide(slides[slideIndex]);
+     slideIndex++;
+     setTimeout(tick, dwell);
  }
 
- setTimeout(fetchScores, 100);
- setTimeout(cycleBoard, 2000);
+ window.addEventListener('load', tick);
 </script>
 {% endblock %}
