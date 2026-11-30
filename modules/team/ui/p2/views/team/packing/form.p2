@@ -19,9 +19,9 @@
       <div class="field">
         <label for="order">Order</label>
         <div class="control">
-          <input class="input" type="number" name="order" value="{{ group.Order }}" />
+          <input class="input" type="number" name="order" min="0" value="{{ group.Order }}" />
         </div>
-        <p class="help">Blocks play in order; ties break on the lowest member division ID.</p>
+        <p class="help">Blocks play in ascending order, after any divisions in no group; groups with the same order play in the order they were created.</p>
       </div>
 
       <div class="field">

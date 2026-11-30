@@ -682,7 +682,16 @@ func (m *Module) uiViewDeleteDivision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := m.db.Delete(&Division{ID: id}).Error; err != nil {
+	// A division's packing membership goes with it, first: Postgres
+	// enforces the member's foreign key to its division, and on SQLite
+	// a leftover member would linger on the packing list with no name.
+	err = m.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("division_id = ?", id).Delete(&PackGroupMember{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&Division{ID: id}).Error
+	})
+	if err != nil {
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}

@@ -342,3 +342,89 @@ func TestPackGroupBreakClamp(t *testing.T) {
 		})
 	}
 }
+
+// TestPackGroupListMatchesGenerationOrder pins the list page to the order
+// schedgen lays blocks out in: (Order, ID). Breaking ties on the lowest
+// member division instead put a later-created group holding a low
+// division ID first on the list while the schedule led with the other.
+func TestPackGroupListMatchesGenerationOrder(t *testing.T) {
+	m, d := newTestModule(t)
+	high := seedPackDivision(t, d, "High Division", 301)
+	low := seedPackDivision(t, d, "Low Division", 3)
+
+	for _, g := range []struct{ name, div string }{
+		{"First Created", strconv.FormatUint(uint64(high.ID), 10)},
+		{"Second Created", strconv.FormatUint(uint64(low.ID), 10)},
+	} {
+		form := "group_name=" + strings.ReplaceAll(g.name, " ", "+") + "&order=0&break_before=0&division_id=" + g.div
+		if code, body := routerReq(t, m, adminContext(), http.MethodPost, "/ui/mod/team/packing/add", form); code != http.StatusSeeOther {
+			t.Fatalf("add %s = %d: %s", g.name, code, body)
+		}
+	}
+
+	code, body := routerReq(t, m, adminContext(), http.MethodGet, "/ui/mod/team/packing", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /packing = %d", code)
+	}
+	first, second := strings.Index(body, "First Created"), strings.Index(body, "Second Created")
+	if first < 0 || second < 0 {
+		t.Fatalf("list is missing a group: first=%d second=%d", first, second)
+	}
+	if first > second {
+		t.Error("list puts the later group first although generation emits groups of equal order by ID")
+	}
+}
+
+// TestPackGroupOrderClamp covers Order's floor: a negative order would
+// sort a group ahead of the ungrouped divisions, which always play first,
+// so it is stored as zero.
+func TestPackGroupOrderClamp(t *testing.T) {
+	m, d := newTestModule(t)
+	div := seedPackDivision(t, d, "Negative Order", 0)
+
+	form := "group_name=Negative&order=-3&break_before=0&division_id=" + strconv.FormatUint(uint64(div.ID), 10)
+	if code, body := routerReq(t, m, adminContext(), http.MethodPost, "/ui/mod/team/packing/add", form); code != http.StatusSeeOther {
+		t.Fatalf("POST /packing/add = %d: %s", code, body)
+	}
+	groups, err := gorm.G[PackGroup](d.DB).Where("name = ?", "Negative").Find(context.Background())
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("groups = %+v (err %v), want one", groups, err)
+	}
+	if groups[0].Order != 0 {
+		t.Errorf("stored order = %d, want 0", groups[0].Order)
+	}
+}
+
+// TestDeleteDivisionRemovesPackMembership covers deleting a division that
+// belongs to a packing group: the membership goes with it (Postgres would
+// otherwise refuse the delete on the member's foreign key, and SQLite
+// would leave a nameless member on the list), and the group survives.
+func TestDeleteDivisionRemovesPackMembership(t *testing.T) {
+	m, d := newTestModule(t)
+	gone := seedPackDivision(t, d, "Going Away", 0)
+	stays := seedPackDivision(t, d, "Staying Put", 0)
+
+	form := "group_name=Survivor&order=1&break_before=0" +
+		"&division_id=" + strconv.FormatUint(uint64(gone.ID), 10) +
+		"&division_id=" + strconv.FormatUint(uint64(stays.ID), 10)
+	if code, body := routerReq(t, m, adminContext(), http.MethodPost, "/ui/mod/team/packing/add", form); code != http.StatusSeeOther {
+		t.Fatalf("POST /packing/add = %d: %s", code, body)
+	}
+
+	code, body := routerReq(t, m, adminContext(), http.MethodPost,
+		"/ui/mod/team/divisions/"+strconv.FormatUint(uint64(gone.ID), 10)+"/delete", "")
+	if code != http.StatusSeeOther {
+		t.Fatalf("delete division = %d, want 303: %s", code, body)
+	}
+
+	var members []PackGroupMember
+	if err := d.Find(&members).Error; err != nil {
+		t.Fatalf("members: %v", err)
+	}
+	if len(members) != 1 || members[0].DivisionID != stays.ID {
+		t.Errorf("members after delete = %+v, want only %s", members, stays.Name)
+	}
+	if packGroupCount(t, d) != 1 {
+		t.Error("deleting a member division removed its group")
+	}
+}

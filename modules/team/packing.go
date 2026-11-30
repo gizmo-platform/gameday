@@ -34,13 +34,17 @@ import (
 const maxPackBreak = 20
 
 // PackGroup is one ordered block of the schedule. Groups play in
-// (Order, lowest member division ID, Name) order; the implicit default
-// group holding every unassigned division packs as it always has.
+// (Order, ID) order — the order the generator (schedgen's
+// partitionPackingBlocks) emits them in, which the packing list mirrors —
+// and the implicit default group holding every unassigned division plays
+// ahead of them, because Order is never negative.
 type PackGroup struct {
 	ID   uint
 	Name string `gorm:"uniqueIndex"`
 
-	// Order places this block within the day. Lower runs earlier.
+	// Order places this block within the day. Lower runs earlier. It
+	// is never negative (the form clamps it), so no group can sort
+	// ahead of the implicit default group's fixed order of zero.
 	Order int
 
 	// BreakBefore is the number of match numbers reserved (and left
@@ -127,7 +131,7 @@ func (m *Module) pinnedFieldsByDivision(ctx context.Context) map[uint][]PinnedFi
 	}
 
 	rows, err := m.db.Raw().WithContext(ctx).Raw(
-		"SELECT fd.division_id, fd.field_id, f.name "+
+		"SELECT fd.division_id, fd.field_id, f.name " +
 			"FROM field_divisions fd JOIN fields f ON f.id = fd.field_id").Rows()
 	if err != nil {
 		slog.Warn("packing: could not read field pins", "error", err)
@@ -231,15 +235,14 @@ func (m *Module) uiViewListPackGroups(w http.ResponseWriter, r *http.Request) {
 	for _, group := range groups {
 		rows = append(rows, PackListRow{PackGroup: group, Members: byGroup[group.ID]})
 	}
+	// The same (Order, ID) order the generator lays blocks out in, so
+	// the list never claims one group plays first while the schedule
+	// leads with another.
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].Order != rows[j].Order {
 			return rows[i].Order < rows[j].Order
 		}
-		lowI, lowJ := lowestMemberDivision(rows[i]), lowestMemberDivision(rows[j])
-		if lowI != lowJ {
-			return lowI < lowJ
-		}
-		return rows[i].Name < rows[j].Name
+		return rows[i].ID < rows[j].ID
 	})
 
 	// The list page calls out divisions in no group, because "which
@@ -257,18 +260,6 @@ func (m *Module) uiViewListPackGroups(w http.ResponseWriter, r *http.Request) {
 		"rows":       rows,
 		"unassigned": unassigned,
 	})
-}
-
-// lowestMemberDivision is the tie-break key for groups sharing an Order.
-// A group with no members sorts first (0 is never a real division ID).
-func lowestMemberDivision(row PackListRow) uint {
-	lowest := uint(0)
-	for _, mem := range row.Members {
-		if lowest == 0 || mem.DivisionID < lowest {
-			lowest = mem.DivisionID
-		}
-	}
-	return lowest
 }
 
 func (m *Module) uiViewAddPackGroup(w http.ResponseWriter, r *http.Request) {
@@ -346,8 +337,11 @@ func (m *Module) uiViewUpsertPackGroup(w http.ResponseWriter, r *http.Request) {
 	id := m.ws.StrToUint(chi.URLParam(r, "pack_group_id"))
 	name := strings.TrimSpace(r.FormValue("group_name"))
 
+	// A negative order would sort a group ahead of the ungrouped
+	// divisions, which always play first, so it clamps to zero like a
+	// negative break does.
 	order, err := strconv.Atoi(r.FormValue("order"))
-	if err != nil {
+	if err != nil || order < 0 {
 		order = 0
 	}
 	breakBefore, err := strconv.Atoi(r.FormValue("break_before"))
