@@ -7,7 +7,7 @@ AI agent reference for the Gameday codebase. Covers architecture, patterns, data
 Gameday is a robotics competition management system. It provides an on-site web application for tournament operations (team management, match scheduling, scorekeeping) and an offline CLI for schedule generation.
 
 - **Module**: `github.com/gizmo-platform/gameday`
-- **Go version**: 1.25.0
+- **Go version**: 1.26.0
 - **Primary language**: Go
 
 ## Directory Structure
@@ -1162,12 +1162,14 @@ The wire types live in `pkg/cloud/scores.go` (`ContestPlacement` with `FieldName
 
 - **Stages**:
   1. `busybox` downloads Bulma 1.0.4 (`bulma.min.css`, git-ignored) into `pkg/web/ui/static/css/`.
-  2. `golang:1.25-alpine` builds the binary.
+  2. `golang:1.26-alpine` builds the binary.
   3. `scratch` holds the final image.
 - **CGO**: Enabled for SQLite (`CGO_ENABLED=1`; `gorm.io/driver/sqlite` wraps the cgo `mattn/go-sqlite3`)
 - **Static linking**: `-extldflags '-static'` (required for the `scratch` image)
 - **Build info**: build args `VERSION` (default `dev`), `COMMIT` (default `UNKNOWN`) and `BUILD_DATE` (default `UNKNOWN`) are passed to `pkg/buildinfo` via `-X` ldflags. A plain `docker build .` therefore reports `dev`.
 - **Entrypoint**: `tini-static` init system
+- **TLS roots**: `scratch` has no CA bundle, so `main.go` blank-imports `golang.org/x/crypto/x509roots/fallback`, which embeds the Mozilla roots and is used only when the host has no system root store. Without it the `pkg/cloud` client cannot verify `GAMEDAY_CLOUD` over HTTPS inside the image.
+- **Local CI-equivalent builds**: `.devops/bin/docker-build` passes the same `VERSION`/`COMMIT`/`BUILD_DATE` build args as the release workflow and builds from `git archive` of a ref (default `HEAD`); `-d` builds the working tree instead (ignored files excluded), versioned `<short sha>-dirty`.
 - **Data dir**: `ENV GAMEDAY_DB=/data/gameday.db`
 - **Volume**: Expected mount at `/data`
 

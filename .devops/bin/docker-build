@@ -1,0 +1,109 @@
+#!/bin/sh
+# Build the Gameday container image the way the release workflow does
+# (.github/workflows/release.yml), so a local image reports the same
+# buildinfo a CI image would.
+#
+# Usage: .devops/bin/docker-build [-r REF | -d] [-i IMAGE] [-t TAG] [-- DOCKER_BUILD_ARGS...]
+#
+#   -r REF    git ref to build (default HEAD)
+#   -d        dirty build: build the working tree, uncommitted changes
+#             included (see below)
+#   -i IMAGE  image repository (default ghcr.io/gizmo-platform/gameday)
+#   -t TAG    image tag (default: the v* tag at REF, else the short commit)
+#
+# Anything after -- goes to `docker build` untouched, e.g.
+#   .devops/bin/docker-build -r v0.0.7 -- --platform linux/arm64 --push
+#
+# The build context is `git archive REF`, not the working tree: CI builds
+# from a clean checkout, and the repo has no .dockerignore, so a working
+# tree context would also ship local databases, dist/ and other untracked
+# files into the build stage. Uncommitted changes are therefore NOT built.
+#
+# With -d the context is the working tree as git sees it instead: tracked
+# files with their uncommitted edits, plus untracked files that are not
+# ignored (new source you have not added yet). Ignored files (*.db, dist/,
+# ...) are still left out. A dirty build never claims a release: its
+# version and default tag are "<short commit>-dirty".
+#
+# Build metadata matches CI and goreleaser:
+#   VERSION     the release tag without its leading "v"; off a tag, the
+#               short commit (goreleaser's snapshot version_template)
+#   COMMIT      full commit SHA
+#   BUILD_DATE  RFC 3339 UTC
+
+set -eu
+
+ref=HEAD
+image=ghcr.io/gizmo-platform/gameday
+tag=
+dirty=
+
+while getopts "r:di:t:h" opt; do
+    case "$opt" in
+        r) ref=$OPTARG; ref_set=1 ;;
+        d) dirty=1 ;;
+        i) image=$OPTARG ;;
+        t) tag=$OPTARG ;;
+        h) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        *) exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+[ "${1:-}" = "--" ] && shift
+
+if [ -n "$dirty" ] && [ -n "${ref_set:-}" ]; then
+    echo "error: -d builds the working tree and cannot be combined with -r" >&2
+    exit 2
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+
+commit=$(git rev-parse --verify "$ref^{commit}")
+short=$(git rev-parse --short "$commit")
+
+# Prefer the highest v* tag pointing exactly at the commit, as a tag push
+# in CI would see it.
+release=$(git tag --points-at "$commit" --list 'v*' --sort=-v:refname | head -n 1)
+
+if [ -n "$dirty" ]; then
+    version=$short-dirty
+    : "${tag:=$version}"
+elif [ -n "$release" ]; then
+    version=${release#v}
+    : "${tag:=$release}"
+else
+    version=$short
+    : "${tag:=$short}"
+fi
+
+build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+if [ -z "$dirty" ] && [ "$ref" = HEAD ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "warning: working tree has uncommitted changes; building $short as committed (use -d to include them)" >&2
+fi
+
+# Emit the build context as a tar stream on stdout.
+context() {
+    if [ -z "$dirty" ]; then
+        git archive --format=tar "$commit"
+        return
+    fi
+    # Tracked and untracked-but-not-ignored paths; tracked files deleted
+    # in the working tree are still listed by git, so skip what is gone.
+    git ls-files --cached --others --exclude-standard |
+        sort -u |
+        while IFS= read -r f; do
+            [ -e "$f" ] && printf '%s\n' "$f"
+        done |
+        tar -cf - -T -
+}
+
+echo "Building $image:$tag (version=$version commit=$commit date=$build_date)" >&2
+
+context | DOCKER_BUILDKIT=1 docker build \
+    --build-arg "VERSION=$version" \
+    --build-arg "COMMIT=$commit" \
+    --build-arg "BUILD_DATE=$build_date" \
+    -t "$image:$tag" \
+    "$@" \
+    -

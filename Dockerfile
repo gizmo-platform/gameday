@@ -1,7 +1,7 @@
 FROM --platform=$BUILDPLATFORM busybox:latest AS css
 RUN wget -O /bulma.min.css https://cdn.jsdelivr.net/npm/bulma@1.0.4/css/bulma.min.css
 
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 RUN --mount=type=cache,target=/var/lib/apk \
     apk add tini-static sqlite-dev build-base
 
