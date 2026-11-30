@@ -13,6 +13,7 @@ func TestBuildTeamSchedules(t *testing.T) {
 	alpha := team.Team{ID: 1, Number: 101, Name: "Alpha"}
 	beta := team.Team{ID: 2, Number: 102, Name: "Beta"}
 	gamma := team.Team{ID: 3, Number: 103, Name: "Gamma"}
+	delta := team.Team{ID: 4, Number: 104, Name: "Delta"}
 
 	// Inserted out of order: match 2 before match 1.
 	blocks := buildTeamSchedules([]scheduleSlot{
@@ -20,16 +21,19 @@ func TestBuildTeamSchedules(t *testing.T) {
 		{Round: 0, Match: 1, FieldID: 1, PositionID: 1, FieldName: "Field 1", PositionName: "red", Team: alpha, State: MatchStateScheduled},
 		{Round: 1, Match: 3, FieldID: 2, PositionID: 1, FieldName: "Field 2", PositionName: "red", Team: gamma, State: MatchStateComplete},
 		{Round: 0, Match: 1, FieldID: 1, PositionID: 2, FieldName: "Field 1", PositionName: "blue", Team: beta, State: MatchStateScheduled},
+		// Delta plays match 1 too, but on another field.
+		{Round: 0, Match: 1, FieldID: 2, PositionID: 1, FieldName: "Field 2", PositionName: "red", Team: delta, State: MatchStateScheduled},
 	})
 
-	if len(blocks) != 3 {
-		t.Fatalf("blocks = %d, want 3: %+v", len(blocks), blocks)
+	if len(blocks) != 4 {
+		t.Fatalf("blocks = %d, want 4: %+v", len(blocks), blocks)
 	}
 	if blocks[0].Team.Number != 101 || blocks[1].Team.Number != 102 || blocks[2].Team.Number != 103 {
 		t.Errorf("blocks not sorted by team number: %d, %d, %d", blocks[0].Team.Number, blocks[1].Team.Number, blocks[2].Team.Number)
 	}
 
-	// Alpha plays match 1 only, with Beta on the field.
+	// Alpha plays match 1 only, with Beta on the field; Delta plays the
+	// same match number on Field 2 and is not listed.
 	if len(blocks[0].Rows) != 1 {
 		t.Fatalf("Alpha rows = %d, want 1: %+v", len(blocks[0].Rows), blocks[0].Rows)
 	}
@@ -58,6 +62,11 @@ func TestBuildTeamSchedules(t *testing.T) {
 	}
 	if blocks[2].Rows[0].Round != 2 {
 		t.Errorf("Gamma round = %d, want 2 (one-based)", blocks[2].Rows[0].Round)
+	}
+
+	// Delta is alone on Field 2 in match 1: Alpha and Beta are on Field 1.
+	if len(blocks[3].Rows) != 1 || blocks[3].Rows[0].Others != nil {
+		t.Errorf("Delta rows = %+v, want one row with no others", blocks[3].Rows)
 	}
 }
 

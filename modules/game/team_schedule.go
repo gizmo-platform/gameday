@@ -37,8 +37,10 @@ type teamScheduleBlock struct {
 // buildTeamSchedules groups slots into one block per team: blocks
 // sorted by team number, rows by match.  A team only gets a block if
 // it has at least one slot, and a match only appears in a team's block
-// if that team is placed in it; the other teams of the match travel
-// along as the "playing with" column.
+// if that team is placed in it; the other teams on the same field in
+// that match travel along as the "playing with" column.  A match
+// number covers every field at once, so teams on other fields are
+// playing a different match and are left off.
 func buildTeamSchedules(slots []scheduleSlot) []teamScheduleBlock {
 	sorted := make([]scheduleSlot, len(slots))
 	copy(sorted, slots)
@@ -77,7 +79,7 @@ func buildTeamSchedules(slots []scheduleSlot) []teamScheduleBlock {
 				Position:  s.PositionName,
 			}
 			for _, o := range group {
-				if o.Team.ID != s.Team.ID {
+				if o.Team.ID != s.Team.ID && o.FieldID == s.FieldID {
 					row.Others = append(row.Others, o.Team.Name)
 				}
 			}
