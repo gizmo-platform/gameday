@@ -149,6 +149,37 @@
     }
   }
 
+  // centerInk centers the digits' ink, not the font's box: the line
+  // box of a line-height: 1 readout holds the font's full ascent and
+  // descent, while digits run from the baseline to cap height, so the
+  // numbers sit high by a font-dependent amount.  The ink is measured
+  // on a canvas with the readout's own font and the difference is
+  // applied as a translate.  Standalone only, where the readout is the
+  // whole screen and the offset is visible.
+  function centerInk() {
+    if (!root.classList.contains("is-standalone")) {
+      return;
+    }
+    var cs = getComputedStyle(count);
+    var ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+    var m = ctx.measureText("0123456789");
+    if (!m.fontBoundingBoxAscent) {
+      return;
+    }
+    var size = parseFloat(cs.fontSize);
+    var lineHeight = parseFloat(cs.lineHeight) || size;
+    var baseline = (lineHeight - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent;
+    var inkCenter = baseline - (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    count.style.transform = "translateY(" + (lineHeight / 2 - inkCenter) + "px)";
+  }
+
+  centerInk();
+  window.addEventListener("resize", centerInk);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(centerInk);
+  }
+
   tick();
   setInterval(tick, 100);
   changed();
@@ -175,6 +206,9 @@
 
 .clock-count {
   display: block;
+  /* letter-spacing also trails the last character; matching it on the
+     left keeps the visible digits centered. */
+  padding-left: 0.05em;
   font-family: "Courier New", monospace;
   font-size: 7rem;
   font-weight: bold;
@@ -218,7 +252,14 @@
 }
 
 .clock.is-standalone .clock-status {
-  margin-top: 2vh;
+  /* Out of flow so only the readout is centered: an in-flow status
+     line (empty most of the time) pushed the digits up by half its
+     reserved height. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4vh;
+  margin-top: 0;
   font-size: 5vh;
   min-height: 6vh;
 }
