@@ -803,3 +803,93 @@ func TestListNoMatch(t *testing.T) {
 		t.Error("no-match state missing empty message")
 	}
 }
+
+// setTeamRole writes a participation role straight to the column, so
+// tests can store unregistered roles and NULLs as older rows carry them.
+func setTeamRole(t *testing.T, d *db.DB, number int, role any) {
+	t.Helper()
+	if err := d.Model(&Team{}).Where("number = ?", number).Update("participation_role", role).Error; err != nil {
+		t.Fatalf("set role on team %d: %v", number, err)
+	}
+}
+
+func TestListRoleFacet(t *testing.T) {
+	m, d := newTestModule(t)
+	_, rookie, _, _, _ := seedListFixture(t, d)
+
+	setTeamRole(t, d, 1, "Exhibition")
+	setTeamRole(t, d, 2, "Exhibition")
+	setTeamRole(t, d, 16, "Exhibition")
+	setTeamRole(t, d, 3, "NonAdvancing")
+	setTeamRole(t, d, 4, "Legacy")
+	setTeamRole(t, d, 5, nil)
+
+	tests := []struct {
+		name  string
+		query string
+		want  int
+	}{
+		{"registered role", "role=Exhibition", 3},
+		{"another registered role", "role=NonAdvancing", 1},
+		{"unregistered stored role", "role=Legacy", 1},
+		{"standard includes empty and NULL roles", "role=Standard", 20},
+		{"role combined with division", "role=Exhibition&division_id=" + strconv.FormatUint(uint64(rookie.ID), 10), 1},
+		{"no role filter", "", 25},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, body := routerReq(t, m, adminContext(), http.MethodGet, "/ui/mod/team/?"+tc.query, "")
+			if code != http.StatusOK {
+				t.Fatalf("role filter = %d, want 200: %s", code, body)
+			}
+			// The count line reads "1 team" for a single match.
+			mm := regexp.MustCompile(`<p class="has-text-grey mb-2">\s*(\d+) teams?`).FindStringSubmatch(body)
+			if mm == nil {
+				t.Fatalf("total count not found in body:\n%s", body)
+			}
+			if got, _ := strconv.Atoi(mm[1]); got != tc.want {
+				t.Errorf("total = %d, want %d", got, tc.want)
+			}
+		})
+	}
+
+	code, body := routerReq(t, m, adminContext(), http.MethodGet, "/ui/mod/team/?role=Exhibition", "")
+	if code != http.StatusOK {
+		t.Fatalf("role filter = %d, want 200", code)
+	}
+	for _, n := range listTeamNames(t, body) {
+		if !strings.Contains(n, "Exhibition") {
+			t.Errorf("team without the Exhibition role listed: %q", n)
+		}
+	}
+	// The select offers Standard, the registered roles and the stored
+	// unregistered one, and keeps the submitted selection.
+	for _, want := range []string{
+		`<option value="">All roles</option>`,
+		`<option value="Standard">Standard</option>`,
+		`<option value="NonAdvancing">NonAdvancing</option>`,
+		`<option value="Legacy">Legacy</option>`,
+		`<option value="Exhibition" selected>Exhibition</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("role select missing %s", want)
+		}
+	}
+}
+
+func TestListRoleFilterPreservedInPager(t *testing.T) {
+	m, d := newTestModule(t)
+	seedListFixture(t, d)
+
+	// Every team is Standard, so 25 teams span three pages.
+	code, body := routerReq(t, m, adminContext(), http.MethodGet, "/ui/mod/team/?role=Standard", "")
+	if code != http.StatusOK {
+		t.Fatalf("role filter = %d, want 200", code)
+	}
+	if listTotalCount(t, body) != 25 {
+		t.Errorf("total = %d, want 25", listTotalCount(t, body))
+	}
+	if !strings.Contains(body, "?role=Standard&page=2") {
+		t.Errorf("pager links do not keep role=Standard")
+	}
+}

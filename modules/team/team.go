@@ -319,6 +319,9 @@ func (m *Module) uiViewListTeams(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	divID := m.ws.StrToUint(r.URL.Query().Get("division_id"))
 	regID := m.ws.StrToUint(r.URL.Query().Get("region_id"))
+	// role is a participation role token: empty for every team,
+	// "Standard" for teams with no role, otherwise the stored role.
+	role := strings.TrimSpace(r.URL.Query().Get("role"))
 
 	// Compose the active filter predicates once so the total (Count) and the
 	// paged rows (Find) are always derived from the same constraint set.
@@ -344,6 +347,18 @@ func (m *Module) uiViewListTeams(w http.ResponseWriter, r *http.Request) {
 		}
 		cond += "region_id = ?"
 		args = append(args, regID)
+	}
+	if role != "" {
+		if cond != "" {
+			cond += " AND "
+		}
+		if role == StandardRoleToken {
+			// Rows written before the column existed carry NULL.
+			cond += "(participation_role = '' OR participation_role IS NULL)"
+		} else {
+			cond += "participation_role = ?"
+			args = append(args, role)
+		}
 	}
 
 	// gorm's generic G[T] re-sessions with NewDB, so WHERE/LIMIT/OFFSET applied
@@ -395,6 +410,12 @@ func (m *Module) uiViewListTeams(w http.ResponseWriter, r *http.Request) {
 		return regions[i].Name < regions[j].Name
 	})
 
+	roleOptions, err := m.teamRoleOptions(ctx)
+	if err != nil {
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
+	}
+
 	pages := 0
 	if total > 0 {
 		pages = int((total + int64(pageSize) - 1) / int64(pageSize))
@@ -414,6 +435,8 @@ func (m *Module) uiViewListTeams(w http.ResponseWriter, r *http.Request) {
 		"q":          q,
 		"divisionID": divID,
 		"regionID":   regID,
+		"roles":      roleOptions,
+		"role":       role,
 		"filtersQS":  fq.Encode(),
 		"total":      total,
 		"page":       page,
@@ -423,6 +446,35 @@ func (m *Module) uiViewListTeams(w http.ResponseWriter, r *http.Request) {
 		"nextPage":   nextPage,
 		"pageWindow": window,
 	})
+}
+
+// teamRoleOptions lists the participation roles the team list can filter
+// by: Standard (no role) first, then every registered role, then any
+// role stored on a team that is not registered (an import keeps an
+// unknown upstream role verbatim), so every team stays findable.
+func (m *Module) teamRoleOptions(ctx context.Context) ([]string, error) {
+	var stored []string
+	if err := m.db.DB.WithContext(ctx).Model(&Team{}).
+		Where("participation_role IS NOT NULL AND participation_role <> ''").
+		Distinct().
+		Pluck("participation_role", &stored).Error; err != nil {
+		return nil, err
+	}
+
+	out := []string{StandardRoleToken}
+	seen := map[string]bool{StandardRoleToken: true}
+	for _, r := range ParticipationRoles() {
+		out = append(out, string(r))
+		seen[string(r)] = true
+	}
+	sort.Strings(stored)
+	for _, r := range stored {
+		if !seen[r] {
+			out = append(out, r)
+			seen[r] = true
+		}
+	}
+	return out, nil
 }
 
 // pageWindow returns the page numbers to display as links in the pager,
