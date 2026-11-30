@@ -542,11 +542,21 @@ func (m *Module) uiViewRoster(w http.ResponseWriter, r *http.Request) {
 		return roster[i].Team.Number < roster[j].Team.Number
 	})
 
+	// The page is public, so anyone can narrow the roster by the same
+	// properties as the team list.
+	filter := parseRosterFilter(r.URL.Query())
+	shown := filter.apply(roster)
+
 	m.ws.DoTemplate(w, r, "views/contest/roster.p2", pongo2.Context{
 		"contest":  c,
-		"roster":   roster,
+		"roster":   shown,
 		"basePath": m.basePath,
 		"roles":    team.ParticipationRoles(),
+		"filter":   filter,
+		"filtered": filter.Active(),
+		"options":  rosterOptions(roster),
+		"total":    len(roster),
+		"shown":    len(shown),
 	})
 }
 

@@ -24,6 +24,54 @@
       <hr />
     {% endif %}
 
+      <div class="is-flex is-justify-content-center">
+        <form method="get" action="{{ pageBase }}" class="mb-4">
+          <div class="field has-addons">
+            <div class="control">
+              <input class="input" type="text" name="q" value="{{ filter.Q }}" placeholder="Search name or number..." />
+            </div>
+            <div class="control">
+              <div class="select">
+                <select name="division_id">
+                  <option value="">All divisions</option>
+                  {% for d in options.Divisions %}
+                  <option value="{{ d.ID }}"{% if d.ID == filter.DivisionID %} selected{% endif %}>{{ d.Name }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+            <div class="control">
+              <div class="select">
+                <select name="region_id">
+                  <option value="">All regions</option>
+                  {% for r in options.Regions %}
+                  <option value="{{ r.ID }}"{% if r.ID == filter.RegionID %} selected{% endif %}>{{ r.Name }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+            <div class="control">
+              <div class="select">
+                <select name="role">
+                  <option value="">All roles</option>
+                  {% for ro in options.Roles %}
+                  <option value="{{ ro }}"{% if ro == filter.Role %} selected{% endif %}>{{ ro }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </div>
+            <div class="control">
+              <button class="button is-dark" type="submit">Filter</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <p class="has-text-grey mb-2">
+        {% if filtered %}{{ shown }} of {{ total }} teams{% else %}{% if total == 1 %}1 team{% else %}{{ total }} teams{% endif %}{% endif %}
+        {% if filtered %}&middot; <a href="{{ pageBase }}">Clear filters</a>{% endif %}
+      </p>
+
       <table class="table">
         <tr>
           <th>Number</th>
@@ -70,7 +118,7 @@
           </tr>
         {% empty %}
           <tr>
-            <td colspan="6">The roster is empty. Start it from the region or add teams manually.</td>
+            <td colspan="6">{% if filtered %}No teams on this roster match the filters.{% else %}The roster is empty. Start it from the region or add teams manually.{% endif %}</td>
           </tr>
         {% endfor %}
       </table>
