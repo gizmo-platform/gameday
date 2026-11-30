@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path"
 	"sort"
+	"strings"
 
 	"github.com/flosch/pongo2/v6"
 	"gorm.io/gorm"
@@ -15,6 +16,46 @@ import (
 // operator-facing index below is the only plates page linked from the
 // menu; every plate itself is unlinked and unauthenticated so a
 // production machine can open it directly.
+
+// Plate render modes. Every plate page is one graphic rendered three
+// ways, chosen by query parameter:
+//
+//   - keyed (default): the graphic on pure black, for a luma key.  A
+//     luma key cannot tell the background from black that belongs to
+//     the graphic (the team names drawn in black on the position
+//     colors), so those key out with it.
+//   - transparent (?bg=transparent): the page background is
+//     transparent, for compositors that take a browser source's alpha
+//     (OBS); nothing is keyed, so black text survives as drawn.
+//   - matte (?matte=1): the key signal for a hardware switcher's
+//     external (key + fill) keyer.  Every element the fill draws is
+//     white on the same black, with the fill's opacity and
+//     anti-aliasing kept, so the matte is the fill's alpha.  Pair it
+//     with the keyed page as the fill and set the keyer to
+//     pre-multiplied, since the fill is drawn over black.
+//
+// The data routes are unaffected: a page polls the same JSON in every
+// mode.
+const (
+	plateModeKeyed       = "keyed"
+	plateModeTransparent = "transparent"
+	plateModeMatte       = "matte"
+)
+
+// plateMode reads a plate page's render mode from its query. A matte
+// wins over a transparent background, because a matte must be black
+// wherever the graphic is not.
+func plateMode(r *http.Request) string {
+	q := r.URL.Query()
+	switch strings.ToLower(strings.TrimSpace(q.Get("matte"))) {
+	case "1", "true", "yes", "on":
+		return plateModeMatte
+	}
+	if strings.EqualFold(strings.TrimSpace(q.Get("bg")), "transparent") {
+		return plateModeTransparent
+	}
+	return plateModeKeyed
+}
 
 // fieldPlateIndexRow is one field's line on the plates index. Current
 // is the match number of the field's current match, or 0 when the

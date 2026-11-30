@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="plate-mode-{{ plateMode|default:"keyed" }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -121,6 +121,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+{% include "../../partials/plate_modes.p2" %}
 </style>
 </head>
 <body>
@@ -139,7 +140,7 @@
         <div class="queue-field-name">{{ group.Field.Name }}</div>
         <div class="queue-segments">
 {% for segment in group.Segments %}
-          <div class="queue-segment" style="background-color: #{{ segment.Position.Color2 }}; color: black;">
+          <div class="queue-segment plate-solid" style="background-color: #{{ segment.Position.Color2 }}; color: black;">
             <div class="queue-team-number">{{ segment.Team.Number }}</div>
             <div class="queue-team-name">{{ segment.Team.Name }}</div>
           </div>
@@ -274,7 +275,7 @@
       var segments = groups[i].segments || [];
       for (var j = 0; j < segments.length; j++) {
         var seg = segments[j];
-        var cell = el("queue-segment");
+        var cell = el("queue-segment plate-solid");
         cell.style.backgroundColor = "#" + seg.color;
         cell.style.color = "black";
         cell.appendChild(el("queue-team-number", seg.team ? String(seg.team.number) : ""));
@@ -286,6 +287,13 @@
     }
     content.appendChild(fields);
     fitPlate(root);
+  }
+
+  // nextPoll lines every poll up on the wall clock, so a fill page and
+  // its matte (two browser sources on one machine) fetch together and
+  // change on the same tick instead of up to POLL_MS apart.
+  function nextPoll() {
+    return POLL_MS - (Date.now() % POLL_MS);
   }
 
   function poll() {
@@ -303,7 +311,7 @@
       })
       .catch(function () { })
       .then(function () {
-        setTimeout(poll, POLL_MS);
+        setTimeout(poll, nextPoll());
       });
   }
 
@@ -317,7 +325,7 @@
   if (initialPlate) {
     fitPlate(initialPlate);
   }
-  setTimeout(poll, POLL_MS);
+  setTimeout(poll, nextPoll());
 })();
 </script>
 </body>

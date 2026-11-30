@@ -1,0 +1,22 @@
+{% comment %}
+Render modes shared by every plate page (see plateMode, plates.go).
+Included inside each plate's own <style> block; the plate's <html>
+carries plate-mode-<mode>.  Elements filled with a solid color the
+graphic keeps (the position boxes) carry plate-solid.
+{% endcomment %}
+  /* Transparent: no background at all, for a compositor that takes the
+     browser source's alpha. Nothing is keyed, so black text survives. */
+  html.plate-mode-transparent,
+  html.plate-mode-transparent body {
+    background: transparent;
+  }
+  /* Matte: the fill's alpha as luminance for an external keyer. Every
+     drawn pixel turns white, with opacity and anti-aliasing kept, so
+     text and boxes cut exactly what the fill page shows. */
+  html.plate-mode-matte body,
+  html.plate-mode-matte body * {
+    color: #fff !important;
+  }
+  html.plate-mode-matte .plate-solid {
+    background-color: #fff !important;
+  }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="plate-mode-{{ plateMode|default:"keyed" }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -36,6 +36,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+{% include "../../partials/plate_modes.p2" %}
 </style>
 </head>
 <body>
@@ -76,6 +77,13 @@
     root.querySelector(".match-phase").textContent = plate.phase || "";
   }
 
+  // nextPoll lines every poll up on the wall clock, so a fill page and
+  // its matte (two browser sources on one machine) fetch together and
+  // change on the same tick instead of up to POLL_MS apart.
+  function nextPoll() {
+    return POLL_MS - (Date.now() % POLL_MS);
+  }
+
   function poll() {
     fetch(dataURL, { cache: "no-store" })
       .then(function (resp) {
@@ -91,11 +99,11 @@
       })
       .catch(function () { })
       .then(function () {
-        setTimeout(poll, POLL_MS);
+        setTimeout(poll, nextPoll());
       });
   }
 
-  setTimeout(poll, POLL_MS);
+  setTimeout(poll, nextPoll());
 })();
 </script>
 </body>

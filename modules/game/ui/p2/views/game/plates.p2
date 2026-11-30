@@ -6,11 +6,23 @@
   <div class="box">
     <h2 class="title is-4">Plates</h2>
     <p>
-      Plates are full-screen graphics for video production. Open one as a
-      browser source in your compositor; the page is pure black except for
-      the graphic, so a luma key knocks out the background. Plates update
-      themselves as matches advance and need no operator interaction.
+      Plates are full-screen graphics for video production. They update
+      themselves as matches advance and need no operator interaction. Each
+      plate comes in three renderings:
     </p>
+    <ul class="ml-5" style="list-style: disc;">
+      <li><strong>Open</strong>: the graphic on pure black, for a luma key.
+        A luma key also removes black inside the graphic (the team names on
+        the position colors), so prefer one of the others.</li>
+      <li><strong>Transparent</strong> (<code>?bg=transparent</code>): no
+        background at all. Add it as an OBS browser source and it composites
+        with its own transparency; nothing needs keying.</li>
+      <li><strong>Matte</strong> (<code>?matte=1</code>): white wherever the
+        graphic draws, for a hardware switcher's external key. Feed the
+        switcher the plate's Open page as the fill and its Matte page as the
+        key, with the keyer set to pre-multiplied. Run both browsers on the
+        same machine at the same size so they update on the same tick.</li>
+    </ul>
 
     <h3 class="title is-5 mt-5">Match Plates</h3>
     <p>
@@ -36,6 +48,8 @@
         </td>
         <td>
           <a class="button" href="{{ matchPlateURL }}" target="_blank">Open</a>
+          <a class="button" href="{{ matchPlateURL }}?bg=transparent" target="_blank">Transparent</a>
+          <a class="button" href="{{ matchPlateURL }}?matte=1" target="_blank">Matte</a>
         </td>
       </tr>
     </table>
@@ -67,6 +81,8 @@
           </td>
           <td>
             <a class="button" href="{{ queuePlateBase }}/{{ row.Offset }}" target="_blank">Open</a>
+            <a class="button" href="{{ queuePlateBase }}/{{ row.Offset }}?bg=transparent" target="_blank">Transparent</a>
+            <a class="button" href="{{ queuePlateBase }}/{{ row.Offset }}?matte=1" target="_blank">Matte</a>
           </td>
         </tr>
       {% endfor %}
@@ -97,6 +113,8 @@
           </td>
           <td>
             <a class="button" href="{{ fieldPlateBase }}/{{ row.ID }}" target="_blank">Open</a>
+            <a class="button" href="{{ fieldPlateBase }}/{{ row.ID }}?bg=transparent" target="_blank">Transparent</a>
+            <a class="button" href="{{ fieldPlateBase }}/{{ row.ID }}?matte=1" target="_blank">Matte</a>
           </td>
         </tr>
         {% empty %}

@@ -84,7 +84,8 @@ func (m *Module) uiViewMatchPlate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.ws.DoTemplate(w, r, "views/game/match_plate.p2", pongo2.Context{
-		"plate": *plate,
+		"plate":     *plate,
+		"plateMode": plateMode(r),
 	})
 }
 

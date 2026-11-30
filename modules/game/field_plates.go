@@ -180,8 +180,9 @@ func (m *Module) uiViewFieldPlate(w http.ResponseWriter, r *http.Request) {
 	plate.Field = field
 
 	m.ws.DoTemplate(w, r, "views/game/field_plate.p2", pongo2.Context{
-		"field": field,
-		"plate": *plate,
+		"field":     field,
+		"plate":     *plate,
+		"plateMode": plateMode(r),
 	})
 }
 

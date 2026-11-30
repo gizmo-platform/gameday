@@ -270,7 +270,8 @@ func (m *Module) uiViewQueuePlate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.ws.DoTemplate(w, r, "views/game/queue_plate.p2", pongo2.Context{
-		"plate": *plate,
+		"plate":     *plate,
+		"plateMode": plateMode(r),
 	})
 }
 
