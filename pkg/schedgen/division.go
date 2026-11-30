@@ -337,6 +337,7 @@ func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *
 			LastMatch:   nums[len(nums)-1],
 			Waves:       nums,
 			BreakBefore: breakBefore,
+			Rounds:      len(run.rounds),
 		})
 	}
 

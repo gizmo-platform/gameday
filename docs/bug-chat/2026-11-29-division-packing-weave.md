@@ -294,3 +294,38 @@ and the break-band logic are untouched; weave changed only which numbers
 waves receive. A golden test still pins the ungrouped merge byte-for-
 byte, and the blocks path is verified identical to the old cursor by the
 existing packing tests running unchanged.
+
+## Follow-up fix (2026-11-29): the woven preview read as blocks
+
+The live phase-99 candidate was woven correctly (UIL 1,3,5,7; Open
+2,4,6,8; no break), but the preview walked the block-major
+`Schedule.Rounds`, so it listed UIL's rows then Open's, shaded each pack
+a solid colour (shading keys on match-number parity), and stored and
+showed Open's round as 2 (the index into the concatenated walk). The
+operator read that as blocks with a break. Fixed by `PackBlock.Rounds`
+plus `scheduleWaves` in the game module: the preview writes and renders
+waves in play order with rounds counted per block, and band rows mark
+reserved numbers in a blocks preview. The phase schedule page now also
+shows the stored candidate as `(Proposed)` for the next phase up when it
+has no schedule of its own, with an Accept form for schedulers, so a
+proposal can be reviewed after leaving its preview. A candidate written
+before the fix keeps its block-major rounds until it is regenerated.
+
+## Review follow-ups (2026-11-29)
+
+- **Break bands removed.** The band row marking reserved break numbers
+  was inserted before the active phase's completed-match filter, so it
+  floated alone at the top of the list once the matches around it were
+  played. It was removed from the schedule page, the preview and
+  `theme.css`; a reserved number now simply shows as a jump in the
+  numbering.
+- **Bracket warning follows the plan.** The Semifinal/Final/Wildcard
+  multi-field warning now names the division and stays silent once the
+  packing plan narrows it to one of its pinned fields.
+- **Accept no longer resubmits `pack_layout`.** Accept only re-points the
+  candidate's phase and never re-generates, so the field was misleading.
+- **Teams with no division.** On a division-aware phase they are left
+  out before generation and named in a preview warning. Previously they
+  were dropped silently when they sorted last, and otherwise shifted the
+  per-division team indices so validation failed with "team 0 does not
+  appear in schedule".

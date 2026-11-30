@@ -936,3 +936,110 @@ func TestInterleave_WeaveMixedWidthsKeepSeatsUnique(t *testing.T) {
 		t.Errorf("placements = %d, want 10 (2 waves x 2 teams + 2 waves x 3 teams)", total)
 	}
 }
+
+// TestInterleave_PackBlockRoundsCoverTheWalk pins PackBlock.Rounds: the
+// blocks' round counts tile Schedule.Rounds exactly, in PackBlocks
+// order, under both layouts, so a consumer can recover each wave's round
+// within its own block.
+func TestInterleave_PackBlockRoundsCoverTheWalk(t *testing.T) {
+	results, fieldMap := weaveHandResults(4, 3)
+	for _, layout := range []PackLayout{PackLayoutBlocks, PackLayoutWeave} {
+		sched := interleave(results, fieldMap, Config{Fields: 2, Positions: 4, Teams: 8, Rounds: 4, PackLayout: layout})
+		if len(sched.PackBlocks) != 2 {
+			t.Fatalf("layout %q: %d pack blocks, want 2", layout, len(sched.PackBlocks))
+		}
+		start := 0
+		for _, blk := range sched.PackBlocks {
+			if blk.Rounds <= 0 {
+				t.Errorf("layout %q: block %d reports %d rounds", layout, blk.GroupID, blk.Rounds)
+			}
+			waves := 0
+			for _, rd := range sched.Rounds[start : start+blk.Rounds] {
+				waves += len(rd.Matches)
+			}
+			if waves != len(blk.Waves) {
+				t.Errorf("layout %q: block %d rounds hold %d waves, Waves lists %d", layout, blk.GroupID, waves, len(blk.Waves))
+			}
+			start += blk.Rounds
+		}
+		if start != len(sched.Rounds) {
+			t.Errorf("layout %q: block rounds sum to %d, schedule has %d", layout, start, len(sched.Rounds))
+		}
+	}
+}
+
+// scoreMatch builds a one-field wave seating the given teams in
+// position order.
+func scoreMatch(teams ...int) Match {
+	m := Match{Placements: map[Location]int{}}
+	for i, tm := range teams {
+		m.Placements[Location{Field: 0, Position: i}] = tm
+	}
+	return m
+}
+
+// TestScore_MeasuresGapsInPlayOrder pins Score to the schedule's own
+// match numbers. Rounds of different widths used to collide under the
+// index + roundID*width arithmetic (a negative Closest Replay), and a
+// weave's alternation and a block's break were invisible to it.
+func TestScore_MeasuresGapsInPlayOrder(t *testing.T) {
+	cfg := Config{Fields: 1, Positions: 2, Teams: 8}
+
+	t.Run("ragged rounds", func(t *testing.T) {
+		// Team 0 plays the third wave of a three-wave round and then
+		// the next wave, which is a genuine back-to-back.
+		s := &Schedule{Config: cfg, Interleaved: true, Rounds: []Round{
+			{Matches: []Match{scoreMatch(2, 3), scoreMatch(4, 5), scoreMatch(0, 1)}},
+			{Matches: []Match{scoreMatch(0, 6)}},
+		}}
+		s.Score()
+		if s.ClosestReplay != 1 {
+			t.Errorf("ClosestReplay = %d, want 1", s.ClosestReplay)
+		}
+		if s.ConsecutiveSlots != 1 {
+			t.Errorf("ConsecutiveSlots = %d, want 1", s.ConsecutiveSlots)
+		}
+	})
+
+	t.Run("weave spaces each pack", func(t *testing.T) {
+		// Pack A (teams 0-3) plays 1 and 3, pack B (4-7) plays 2 and
+		// 4: the walk is block-major, but nobody plays back to back.
+		s := &Schedule{Config: cfg, Interleaved: true,
+			Rounds: []Round{
+				{Matches: []Match{scoreMatch(0, 1), scoreMatch(0, 2)}},
+				{Matches: []Match{scoreMatch(4, 5), scoreMatch(4, 6)}},
+			},
+			PackBlocks: []PackBlock{
+				{GroupID: 1, Waves: []int{1, 3}, Rounds: 1},
+				{GroupID: 2, Waves: []int{2, 4}, Rounds: 1},
+			}}
+		s.Score()
+		if s.ClosestReplay != 2 {
+			t.Errorf("ClosestReplay = %d, want 2", s.ClosestReplay)
+		}
+		if s.ConsecutiveSlots != 0 {
+			t.Errorf("ConsecutiveSlots = %d, want 0", s.ConsecutiveSlots)
+		}
+	})
+
+	t.Run("break widens the gap", func(t *testing.T) {
+		// Team 0 plays the last wave of block A (2) and the first of
+		// block B (4); the reserved 3 sits between them.
+		s := &Schedule{Config: cfg, Interleaved: true,
+			Rounds: []Round{
+				{Matches: []Match{scoreMatch(1, 2), scoreMatch(0, 3)}},
+				{Matches: []Match{scoreMatch(0, 4), scoreMatch(5, 6)}},
+			},
+			PackBlocks: []PackBlock{
+				{GroupID: 1, Waves: []int{1, 2}, Rounds: 1},
+				{GroupID: 2, Waves: []int{4, 5}, BreakBefore: 1, Rounds: 1},
+			}}
+		s.Score()
+		if s.ClosestReplay != 2 {
+			t.Errorf("ClosestReplay = %d, want 2", s.ClosestReplay)
+		}
+		if s.ConsecutiveSlots != 0 {
+			t.Errorf("ConsecutiveSlots = %d, want 0", s.ConsecutiveSlots)
+		}
+	})
+}

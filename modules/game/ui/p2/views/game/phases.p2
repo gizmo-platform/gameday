@@ -55,6 +55,9 @@
                   {% endif %}
                 {% elif whenActive[phase.ID] and (profile | hasPermission:"GAME:SCHEDULE") %}
                   {% if nextPhase[phase.ID] %}
+                    {% if hasCandidate %}
+                      <a class="button" href="schedule/phases/{{ phase.ID }}">View Schedule (Proposed)</a>
+                    {% endif %}
                     {% if canSchedule[phase.ID] %}
                       <a class="button" href="schedule/phases/{{ phase.ID }}/select-teams?st={{ phase.ScheduleType }}">Generate Schedule</a>
                     {% else %}

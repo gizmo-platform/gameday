@@ -185,18 +185,27 @@ func bracketizationRole(role PhaseRole) bool {
 	return role == RoleSemifinal || role == RoleFinal || role == PhaseRole("Wildcard")
 }
 
-// bracketizationWarnings reports a division pinned to more than one field
-// in a bracketized phase. Keeping one division on one field is the point
-// of bracketizing: a differently-built field then affects only one
-// division's teams, and a division that wanders loses that guarantee.
-func bracketizationWarnings(role PhaseRole, fields []Field) []string {
+// bracketizationWarnings reports a division that will play on more than
+// one field in a bracketized phase. Keeping one division on one field is
+// the point of bracketizing: a differently-built field then affects only
+// one division's teams, and a division that wanders loses that guarantee.
+// A packing plan that narrows the division to one of its pinned fields
+// settles it, so packing is consulted the same way buildDivisionConfigs
+// applies it; a narrowed field that is stale is ignored there, and so the
+// division still counts all of its pins here. Pass nil packing for a
+// phase that is not division aware, where no plan applies.
+func bracketizationWarnings(role PhaseRole, fields []Field, packing map[uint]team.DivisionPacking) []string {
 	if !bracketizationRole(role) {
 		return nil
 	}
-	divFields := make(map[uint][]string)
+	divFields := make(map[uint][]Field)
+	names := make(map[uint]string)
 	for _, f := range fields {
 		for _, div := range f.Divisions {
-			divFields[div.ID] = append(divFields[div.ID], f.Name)
+			divFields[div.ID] = append(divFields[div.ID], f)
+			if div.Name != "" {
+				names[div.ID] = div.Name
+			}
 		}
 	}
 	ids := make([]uint, 0, len(divFields))
@@ -207,13 +216,58 @@ func bracketizationWarnings(role PhaseRole, fields []Field) []string {
 
 	var warnings []string
 	for _, id := range ids {
-		if len(divFields[id]) > 1 {
-			warnings = append(warnings, fmt.Sprintf(
-				"a division in this bracketized phase is pinned to %d fields (%s); one field per division keeps a differently-built field off the other divisions.",
-				len(divFields[id]), strings.Join(divFields[id], ", ")))
+		pinned := divFields[id]
+		if len(pinned) < 2 {
+			continue
 		}
+		if pk, ok := packing[id]; ok && pk.FieldID != 0 && slices.ContainsFunc(pinned, func(f Field) bool { return f.ID == pk.FieldID }) {
+			continue
+		}
+		fieldNames := make([]string, len(pinned))
+		for i, f := range pinned {
+			fieldNames[i] = f.Name
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"%s is pinned to %d fields (%s) in this bracketized phase; one field per division keeps a differently-built field off the other divisions. Narrow it to one field under Team > Packing, or pin it to one field.",
+			divisionName(names, id), len(pinned), strings.Join(fieldNames, ", ")))
 	}
 	return warnings
+}
+
+// splitTeamsWithoutDivision separates the teams a division-aware phase
+// cannot place: a team with no division belongs to no per-division
+// schedule, and leaving it in the field fails validation with an
+// unhelpful "team N does not appear" error. When no team has a division
+// at all, nothing is split, because generation then falls back to one
+// flat schedule that places every team.
+func splitTeamsWithoutDivision(teams []team.Team) (kept, dropped []team.Team) {
+	for _, t := range teams {
+		if t.DivisionID == 0 {
+			dropped = append(dropped, t)
+		} else {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) == 0 {
+		return teams, nil
+	}
+	return kept, dropped
+}
+
+// noDivisionWarning names the teams splitTeamsWithoutDivision left out,
+// so the operator learns who is not playing rather than finding out at
+// the field. Empty when nobody was left out.
+func noDivisionWarning(dropped []team.Team) string {
+	if len(dropped) == 0 {
+		return ""
+	}
+	labels := make([]string, len(dropped))
+	for i, t := range dropped {
+		labels[i] = fmt.Sprintf("%d %s", t.Number, t.Name)
+	}
+	return fmt.Sprintf(
+		"%d selected team(s) have no division and are left out of this division-aware schedule: %s. Assign them a division and generate again to include them.",
+		len(dropped), strings.Join(labels, ", "))
 }
 
 // packBlockRow is one row of the preview's block summary: what runs in
@@ -363,63 +417,65 @@ func packCostLine(s *schedgen.Schedule) string {
 		grouped, ungrouped, grouped-ungrouped)
 }
 
-// flatMatchNumbers assigns a one-based match number to every wave in the
-// schedule, in the order the waves are played. Without packing blocks the
-// numbers are dense from 1, which is what a schedule has always had; with
-// them each block keeps its own contiguous range, so the reserved break
-// numbers stay empty and every consumer numbers its rows the same way.
+// flatMatchNumbers is the schedule's one numbering (see
+// schedgen.Schedule.MatchNumbers), index-aligned with the Rounds walk.
 func flatMatchNumbers(s *schedgen.Schedule) []int {
-	total := 0
-	for _, round := range s.Rounds {
-		total += len(round.Matches)
-	}
-	nums := make([]int, 0, total)
-	if len(s.PackBlocks) == 0 {
-		for i := 1; i <= total; i++ {
-			nums = append(nums, i)
-		}
-		return nums
-	}
-	for _, blk := range s.PackBlocks {
-		if len(blk.Waves) > 0 {
-			for _, n := range blk.Waves {
-				if len(nums) >= total {
-					break
-				}
-				nums = append(nums, n)
-			}
-			continue
-		}
-		for n := blk.FirstMatch; n <= blk.LastMatch && len(nums) < total; n++ {
-			nums = append(nums, n)
-		}
-	}
-	last := 0
-	if len(nums) > 0 {
-		last = nums[len(nums)-1]
-	}
-	for len(nums) < total {
-		last++
-		nums = append(nums, last)
-	}
-	return nums
+	return s.MatchNumbers()
 }
 
-// roundMatchNumbers is flatMatchNumbers chunked per round, which is how
-// the preview template looks a wave's number up from inside its loops.
-func roundMatchNumbers(s *schedgen.Schedule) [][]int {
-	flat := flatMatchNumbers(s)
-	out := make([][]int, 0, len(s.Rounds))
-	start := 0
-	for _, round := range s.Rounds {
-		end := start + len(round.Matches)
-		if end > len(flat) {
-			end = len(flat)
+// scheduleWave is one wave of a generated schedule as it will be
+// played: its match number, its zero-based round counted within its own
+// packing block, and the wave itself. A Break wave is a display-only
+// band standing in for a match number a packing block reserved.
+type scheduleWave struct {
+	Number int
+	Round  int
+	Wave   schedgen.Match
+}
+
+// scheduleWaves lists every wave of a generated schedule in play order.
+// The merged Rounds walk is block-major in both pack layouts, so walking
+// it directly lays a woven schedule out pack by pack (1, 3, 5, 7 then
+// 2, 4, 6, 8) and reads like blocks; sorting by match number restores
+// the order the day actually runs in. Each wave's round is counted from
+// the start of its own block (PackBlock.Rounds), because the index into
+// the concatenated walk would call the second pack's first round "round
+// 2". Without packing blocks both the order and the rounds are exactly
+// the walk's.
+func scheduleWaves(s *schedgen.Schedule) []scheduleWave {
+	numbers := flatMatchNumbers(s)
+
+	// roundBase[r] is the index of the first round of the block that
+	// round r belongs to.
+	roundBase := make([]int, len(s.Rounds))
+	next := 0
+	for _, blk := range s.PackBlocks {
+		for r := next; r < next+blk.Rounds && r < len(roundBase); r++ {
+			roundBase[r] = next
 		}
-		out = append(out, flat[start:end])
-		start = end
+		next += blk.Rounds
 	}
-	return out
+	// Rounds no block claims (an unpacked schedule, or blocks built
+	// before Rounds was recorded) keep a base of 0: their walk index.
+
+	waves := make([]scheduleWave, 0, len(numbers))
+	i := 0
+	for rNum, round := range s.Rounds {
+		for _, match := range round.Matches {
+			number := i + 1
+			if i < len(numbers) {
+				number = numbers[i]
+			}
+			i++
+			waves = append(waves, scheduleWave{
+				Number: number,
+				Round:  rNum - roundBase[rNum],
+				Wave:   match,
+			})
+		}
+	}
+	sort.SliceStable(waves, func(a, b int) bool { return waves[a].Number < waves[b].Number })
+	return waves
 }
 
 // divisionNames indexes the divisions the given teams carry by ID, which

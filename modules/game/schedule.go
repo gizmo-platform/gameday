@@ -89,12 +89,16 @@ func (m *Module) uiViewPhaseList(w http.ResponseWriter, r *http.Request) {
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
-	for _, phase := range sequence {
-		if scheduleAvailable[phase.ID] || phase.Frozen || !whenActive[phase.ID] {
-			continue
-		}
-		nextPhase[phase.ID] = true
-		break
+	next := nextPhaseUp(sequence, scheduleAvailable, whenActive)
+	if next != 0 {
+		nextPhase[next] = true
+	}
+
+	hasCandidate, err := m.candidateExists(r.Context())
+	if err != nil {
+		slog.Error("Error checking for a candidate schedule", "error", err)
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
 	}
 
 	ctx := pongo2.Context{
@@ -104,6 +108,7 @@ func (m *Module) uiViewPhaseList(w http.ResponseWriter, r *http.Request) {
 		"canSchedule":       canSchedule,
 		"cannotScheduleMsg": cannotScheduleMsg,
 		"nextPhase":         nextPhase,
+		"hasCandidate":      hasCandidate,
 		"whenActive":        whenActive,
 		"whenMsg":           whenMsg,
 	}
@@ -168,14 +173,11 @@ func (m *Module) scheduleGate(w http.ResponseWriter, r *http.Request, phase Game
 
 // scheduleRow is one match row of the schedule template
 // (views/game/schedule.p2).  Placements is keyed "<fieldID>-<positionID>".
-// A Break row carries no placements and stands in for a match number that
-// was reserved and left unplayed, which the template renders as a band.
 type scheduleRow struct {
 	Round      int
 	Match      int
 	Placements map[string]team.Team
 	Completed  bool
-	Break      bool
 }
 
 // scheduleSlot is one team's slot in a match, the input to
@@ -262,33 +264,123 @@ func buildScheduleRows(slots []scheduleSlot) []scheduleRow {
 	return rows
 }
 
-// insertBreakBands adds a band row wherever the match numbering skips.
-// Generation numbers waves densely except for the match numbers a packing
-// block reserves as a break, so a gap is a planned pause rather than lost
-// data. The band is display state only: nothing is stored for it, and a
-// push carries the gap without the label.
-func insertBreakBands(rows []scheduleRow) []scheduleRow {
-	if len(rows) < 2 {
-		return rows
-	}
-	out := make([]scheduleRow, 0, len(rows))
-	for i, row := range rows {
-		if i > 0 {
-			for gap := rows[i-1].Match + 1; gap < row.Match; gap++ {
-				out = append(out, scheduleRow{Round: row.Round, Match: gap, Break: true})
-			}
+// nextPhaseUp picks the one phase that is next to be scheduled: the
+// first in dependency order that has no schedule, is not frozen, and is
+// not suppressed. Suppressed phases are skipped rather than stopped at:
+// they can never be generated, so stopping at one would strand every
+// phase behind it. Zero means no phase is waiting.
+func nextPhaseUp(sequence []GamePhase, scheduled, whenActive map[uint]bool) uint {
+	for _, phase := range sequence {
+		if scheduled[phase.ID] || phase.Frozen || !whenActive[phase.ID] {
+			continue
 		}
-		out = append(out, row)
+		return phase.ID
 	}
-	return out
+	return 0
+}
+
+// candidateExists reports whether a previewed but not yet accepted
+// schedule is stored under CandidatePhase.
+func (m *Module) candidateExists(ctx context.Context) (bool, error) {
+	n, err := gorm.G[MatchPlacement](m.db.DB).
+		Where("phase_id = ?", CandidatePhase).
+		Count(ctx, "id")
+	return n > 0, err
+}
+
+// showsProposal reports whether a phase's schedule page should show the
+// stored candidate as its proposed schedule: a candidate exists, the
+// phase has no schedule of its own, and it is the phase next up to be
+// scheduled (the one the phase list offers Generate Schedule for). The
+// candidate carries no record of which phase it was generated for, and
+// the next-up phase is the only one a preview could have been for
+// without the operator overriding the sequence.
+func (m *Module) showsProposal(ctx context.Context, phaseID uint) (bool, error) {
+	if ok, err := m.candidateExists(ctx); err != nil || !ok {
+		return false, err
+	}
+
+	phases, err := gorm.G[GamePhase](m.db.DB).Find(ctx)
+	if err != nil {
+		return false, err
+	}
+	var withPlacements []uint
+	if err := m.db.DB.Model(&MatchPlacement{}).Distinct("phase_id").Pluck("phase_id", &withPlacements).Error; err != nil {
+		return false, err
+	}
+	scheduled := make(map[uint]bool, len(withPlacements))
+	for _, id := range withPlacements {
+		scheduled[id] = true
+	}
+	if scheduled[phaseID] {
+		return false, nil
+	}
+
+	phaseComplete, err := m.phaseCompletionStates(ctx, phases)
+	if err != nil {
+		return false, err
+	}
+	teams, err := m.tm.ListTeams(ctx, team.Team{})
+	if err != nil {
+		return false, err
+	}
+	whenActive, _, err := m.whenStates(ctx, phases, phaseComplete, teams)
+	if err != nil {
+		return false, err
+	}
+	sequence, err := m.phaseSequence(ctx, phases)
+	if err != nil {
+		return false, err
+	}
+	return nextPhaseUp(sequence, scheduled, whenActive) == phaseID, nil
 }
 
 func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 	gPhase := m.ws.StrToUint(chi.URLParam(r, "id"))
 
+	phase, err := gorm.G[GamePhase](m.db.DB).
+		Where(&GamePhase{ID: gPhase}).
+		First(r.Context())
+	if err != nil {
+		slog.Error("Error retreiving phase", "error", err)
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
+	}
+
+	slots, err := m.phaseScheduleSlots(r.Context(), gPhase)
+	if err != nil {
+		slog.Error("Error retreiving match placements", "error", err)
+		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+		return
+	}
+
+	// A phase with no schedule of its own that is next up to be
+	// scheduled shows the stored candidate, marked as proposed, so the
+	// operator can review a preview again after leaving its page.
+	source := gPhase
+	proposed := false
+	if len(slots) == 0 {
+		proposed, err = m.showsProposal(r.Context(), gPhase)
+		if err != nil {
+			slog.Error("Error checking for a proposed schedule", "phase", gPhase, "error", err)
+			m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+			return
+		}
+		if proposed {
+			source = CandidatePhase
+			slots, err = m.phaseScheduleSlots(r.Context(), CandidatePhase)
+			if err != nil {
+				slog.Error("Error retreiving candidate placements", "error", err)
+				m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+				return
+			}
+		}
+	}
+	schedule := buildScheduleRows(slots)
+
 	fields, err := gorm.G[Field](m.db.DB).
 		Preload("Divisions", nil).
-		Where("id in (select distinct(field_id) from match_placements where phase_id = ?)", gPhase).
+		Where("id in (select distinct(field_id) from match_placements where phase_id = ?)", source).
 		Find(r.Context())
 	if err != nil {
 		slog.Error("Error loading fields", "error", err)
@@ -302,23 +394,6 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 	positions, err := gorm.G[FieldPosition](m.db.DB).Find(r.Context())
 	if err != nil {
 		slog.Error("Error loading positions", "error", err)
-		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
-		return
-	}
-
-	slots, err := m.phaseScheduleSlots(r.Context(), gPhase)
-	if err != nil {
-		slog.Error("Error retreiving match placements", "error", err)
-		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
-		return
-	}
-	schedule := insertBreakBands(buildScheduleRows(slots))
-
-	phase, err := gorm.G[GamePhase](m.db.DB).
-		Where(&GamePhase{ID: gPhase}).
-		First(r.Context())
-	if err != nil {
-		slog.Error("Error retreiving phase", "error", err)
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
@@ -342,9 +417,7 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 		"fields":    fields,
 		"positions": positions,
 		"schedule":  schedule,
-		// A break band spans the whole grid; the template cannot do
-		// the column arithmetic itself.
-		"gridCols": 2 + len(fields)*len(positions),
+		"proposed":  proposed,
 	}
 
 	switch r.URL.Query().Get("format") {
@@ -352,9 +425,6 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 		cw := csv.NewWriter(w)
 
 		for _, row := range schedule {
-			if row.Break {
-				continue
-			}
 			cFields := []string{}
 			for _, field := range fields {
 				for _, position := range positions {
@@ -775,6 +845,14 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 	// matches for a round the division is not in.
 	teams = teamsExcludingSuppressedDivisions(teams, suppression)
 
+	// A division-aware schedule is built per division, so a team with
+	// no division has nowhere to play; it is left out and named rather
+	// than failing validation.
+	var noDivision []team.Team
+	if phase.DivisionAware {
+		teams, noDivision = splitTeamsWithoutDivision(teams)
+	}
+
 	c := schedgen.Config{
 		Fields:    len(fields),
 		Positions: len(positions),
@@ -787,8 +865,10 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 
 	var s *schedgen.Schedule
 	var packingWarnings []string
+	var packing map[uint]team.DivisionPacking
 	if phase.DivisionAware {
-		s, packingWarnings, err = generateDivisionSchedule(r, m.db.DB, c, fields, teams, positions, m.divisionPacking(r.Context()))
+		packing = m.divisionPacking(r.Context())
+		s, packingWarnings, err = generateDivisionSchedule(r, m.db.DB, c, fields, teams, positions, packing)
 	} else {
 		s, err = schedgen.GenerateSchedule(r.FormValue("schedule_type"), c)
 	}
@@ -797,7 +877,10 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
-	packingWarnings = append(packingWarnings, bracketizationWarnings(phase.Role, fields)...)
+	packingWarnings = append(packingWarnings, bracketizationWarnings(phase.Role, fields, packing)...)
+	if w := noDivisionWarning(noDivision); w != "" {
+		packingWarnings = append(packingWarnings, w)
+	}
 	for _, warning := range packingWarnings {
 		slog.Warn("Schedule packing", "warning", warning)
 	}
@@ -814,42 +897,34 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 
 	cid := m.selectedContestID(r.Context())
 
-	// Match numbers come from the schedule's own blocks: dense from 1
-	// for an ungrouped schedule, and each packing block keeping its own
-	// contiguous range so a break's reserved numbers stay empty. The old
-	// per-round arithmetic assumed every round held the same number of
-	// matches, which blocks and breaks do not honor.
-	matchNumbers := flatMatchNumbers(s)
-	wave := 0
-	for rNum, round := range s.Rounds {
-		for _, match := range round.Matches {
-			matchNo := wave + 1
-			if wave < len(matchNumbers) {
-				matchNo = matchNumbers[wave]
-			}
-			wave++
-			for fNum, field := range fields {
-				for pNum, position := range positions {
-					tID := match.Team(fNum, pNum)
-					if tID < 0 {
-						continue
-					}
-					t := teams[tID]
-					mp := MatchPlacement{
-						Round:      rNum,
-						Match:      matchNo,
-						PhaseID:    CandidatePhase,
-						TeamID:     t.ID,
-						FieldID:    field.ID,
-						PositionID: position.ID,
-						State:      MatchStateScheduled,
-						ContestID:  cid,
-					}
+	// Waves are written in play order with the match number the
+	// schedule's blocks give them (dense from 1 when ungrouped, a
+	// block's reserved break left empty, scattered under a weave) and
+	// the round counted within the wave's own block, so a second pack's
+	// first round is round 1, not "round 2" of the concatenated walk.
+	waves := scheduleWaves(s)
+	for _, w := range waves {
+		for fNum, field := range fields {
+			for pNum, position := range positions {
+				tID := w.Wave.Team(fNum, pNum)
+				if tID < 0 {
+					continue
+				}
+				t := teams[tID]
+				mp := MatchPlacement{
+					Round:      w.Round,
+					Match:      w.Number,
+					PhaseID:    CandidatePhase,
+					TeamID:     t.ID,
+					FieldID:    field.ID,
+					PositionID: position.ID,
+					State:      MatchStateScheduled,
+					ContestID:  cid,
+				}
 
-					if err := gorm.G[MatchPlacement](m.db.DB).Create(r.Context(), &mp); err != nil {
-						slog.Error("Error saving match placement", "error", err)
-						continue
-					}
+				if err := gorm.G[MatchPlacement](m.db.DB).Create(r.Context(), &mp); err != nil {
+					slog.Error("Error saving match placement", "error", err)
+					continue
 				}
 			}
 		}
@@ -860,9 +935,10 @@ func (m *Module) uiViewPhaseSchedulePreview(w http.ResponseWriter, r *http.Reque
 		"teams":     teams,
 		"fields":    fields,
 		"positions": positions,
-		// The preview numbers its waves the same way the placements
-		// were numbered, so the board and the rows agree.
-		"matchNumbers":    roundMatchNumbers(s),
+		// The preview lists the same waves the placements were
+		// written from, in play order, so the board and the rows
+		// agree.
+		"previewWaves":    waves,
 		"packBlocks":      packBlockSummary(s, fields, divisionNames(teams)),
 		"packCost":        packCostLine(s),
 		"packLayout":      packLayoutFormValue(s.Config.PackLayout),

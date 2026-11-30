@@ -5,7 +5,13 @@
 {% block content %}
   <div class="box is-flex is-justify-content-center gameday-schedule{% if fields|length > 1 %} schedule-wide{% endif %}">
     <div>
-      <div class="content"><h2>Phase Schedule - {{ phase.Name | capfirst }}</h2></div>
+      <div class="content"><h2>Phase Schedule - {{ phase.Name | capfirst }}{% if proposed %} (Proposed){% endif %}</h2></div>
+      {% if proposed %}
+      <div class="notification is-warning is-light noprint">
+        This is the proposed schedule from the last preview. It has not been
+        accepted yet, and generating another preview replaces it.
+      </div>
+      {% endif %}
       {% if contestName %}<p class="subtitle">{{ contestName }}</p>{% endif %}
       <table class="table schedule-table">
         <colgroup><col class="schedule-rm" /><col class="schedule-rm" /></colgroup>
@@ -28,11 +34,6 @@
         </thead>
         <tbody>
           {% for row in schedule %}
-            {% if row.Break %}
-            <tr class="schedule-break">
-              <td colspan="{{ gridCols }}">Break &mdash; no matches at {{ row.Match }}</td>
-            </tr>
-            {% else %}
             <tr>
               <td>{{ row.Round }}</td>
               <td>{{ row.Match }}</td>
@@ -48,10 +49,16 @@
                 {% endfor %}
               {% endfor %}
             </tr>
-            {% endif %}
           {% endfor %}
         </tbody>
       </table>
+      {% if proposed and (profile | hasPermission:"GAME:SCHEDULE") %}
+      <div class="is-flex is-justify-content-center noprint">
+        <form method="post" action="{{ phase.ID }}/accept-schedule">
+          <button class="button is-primary" type="submit">Accept Schedule</button>
+        </form>
+      </div>
+      {% endif %}
     </div>
   </div>
 {% endblock %}

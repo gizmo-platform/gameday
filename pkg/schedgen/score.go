@@ -48,13 +48,22 @@ func (s *Schedule) Score() int {
 	// very next slot by construction, so the count would describe the
 	// shape rather than any choice the scheduler made.
 	widestRound := 0
+	numbers := s.MatchNumbers()
+	wave := 0
 
-	for roundID, round := range s.Rounds {
+	for _, round := range s.Rounds {
 		if len(round.Matches) > widestRound {
 			widestRound = len(round.Matches)
 		}
-		for matchNum, match := range round.Matches {
-			matchNum = matchNum + roundID*len(round.Matches)
+		for _, match := range round.Matches {
+			// A wave's slot is its match number less one, so gaps
+			// between a team's matches are measured in play order:
+			// rounds of different widths (packing blocks, compacted
+			// interleaves) and a weave's alternation both break the
+			// old index + roundID*width arithmetic, which assumed
+			// every round held the same number of waves.
+			matchNum := numbers[wave] - 1
+			wave++
 			// Iterate placements directly: with a narrowed match width
 			// the physical positions rotate per wave, so seats are not
 			// confined to the first width indices.
@@ -80,6 +89,11 @@ func (s *Schedule) Score() int {
 	}
 
 	for t := range ts {
+		// Gaps are only meaningful in play order. Every walk the
+		// generators produce already visits one team's waves in
+		// ascending number, but sorting keeps that from being an
+		// assumption.
+		sort.Ints(ts[t].PlayedMatches)
 		for i := 1; i < len(ts[t].PlayedMatches); i++ {
 			delta := (ts[t].PlayedMatches[i] - ts[t].PlayedMatches[i-1])
 			if delta == 1 && widestRound > 1 {

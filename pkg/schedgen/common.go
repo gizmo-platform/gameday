@@ -255,6 +255,52 @@ type PackBlock struct {
 	Waves          []int
 	BreakBefore    int
 	UngroupedWaves int
+	// Rounds is how many consecutive entries of Schedule.Rounds this
+	// block contributes. The merged Rounds walk is block-major in both
+	// layouts, so a block's rounds start where the previous block's
+	// end, and a consumer can recover each wave's round within its own
+	// block instead of its index into the concatenated walk.
+	Rounds int
+}
+
+// MatchNumbers assigns a one-based match number to every wave of the
+// schedule, index-aligned with a walk of Rounds and their Matches. Without
+// packing blocks the numbers are dense from 1, which is what a schedule
+// has always had. With them each block's waves take the numbers in its
+// Waves list (falling back to its FirstMatch..LastMatch range for a block
+// built without one), so a break's reserved numbers stay empty and a
+// weave's numbers interleave; waves no block claims continue densely.
+// Every consumer that numbers, stores or scores waves reads this one
+// list, so no two can disagree about which match a wave is.
+func (s *Schedule) MatchNumbers() []int {
+	total := 0
+	for _, round := range s.Rounds {
+		total += len(round.Matches)
+	}
+	nums := make([]int, 0, total)
+	for _, blk := range s.PackBlocks {
+		if len(blk.Waves) > 0 {
+			for _, n := range blk.Waves {
+				if len(nums) >= total {
+					break
+				}
+				nums = append(nums, n)
+			}
+			continue
+		}
+		for n := blk.FirstMatch; n <= blk.LastMatch && len(nums) < total; n++ {
+			nums = append(nums, n)
+		}
+	}
+	last := 0
+	if len(nums) > 0 {
+		last = nums[len(nums)-1]
+	}
+	for len(nums) < total {
+		last++
+		nums = append(nums, last)
+	}
+	return nums
 }
 
 // Location represents a Field and Position on that field as a unique

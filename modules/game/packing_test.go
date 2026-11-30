@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -374,91 +376,58 @@ func allTwoFields(waves int) [][]int {
 	return out
 }
 
-// TestRoundMatchNumbers checks the chunked view the preview template
-// indexes into: the chunks concatenated must be exactly the flat
-// numbering, so a wave cannot be shown under two numbers.
-func TestRoundMatchNumbers(t *testing.T) {
-	s := packSchedule([]int{2, 3, 1}, []schedgen.PackBlock{
-		{GroupID: 1, FirstMatch: 1, LastMatch: 2},
-		{GroupID: 2, FirstMatch: 4, LastMatch: 7, BreakBefore: 1},
-	}, allTwoFields(6))
+// TestScheduleWaves covers the play-order walk the preview writes and
+// renders from: numbers follow flatMatchNumbers, the list comes out in
+// play order, and each wave's round restarts at the start of its block.
+func TestScheduleWaves(t *testing.T) {
+	type got struct{ Number, Round int }
+	collect := func(waves []scheduleWave) []got {
+		out := make([]got, 0, len(waves))
+		for _, w := range waves {
+			out = append(out, got{w.Number, w.Round})
+		}
+		return out
+	}
 
-	chunks := roundMatchNumbers(s)
-	if len(chunks) != 3 {
-		t.Fatalf("rounds = %d, want 3", len(chunks))
-	}
-	var flat []int
-	for _, c := range chunks {
-		flat = append(flat, c...)
-	}
-	if want := flatMatchNumbers(s); !slices.Equal(flat, want) {
-		t.Errorf("chunks concatenated = %v, want %v", flat, want)
-	}
-	if want := []int{1, 2, 4, 5, 6, 7}; !slices.Equal(flat, want) {
-		t.Errorf("flat = %v, want %v", flat, want)
-	}
-	if len(chunks[1]) != 3 {
-		t.Errorf("round 1 has %d numbers, want 3", len(chunks[1]))
-	}
-}
-
-// TestInsertBreakBands covers the schedule page's band insertion: a gap in
-// the numbering becomes one band row at each skipped number, and a
-// contiguous run is untouched.
-func TestInsertBreakBands(t *testing.T) {
 	tests := []struct {
-		name     string
-		rows     []scheduleRow
-		want     []scheduleRow
-		bandNums []int
+		name  string
+		sched *schedgen.Schedule
+		want  []got
 	}{
 		{
-			name: "no gaps add nothing",
-			rows: []scheduleRow{{Round: 1, Match: 1}, {Round: 1, Match: 2}, {Round: 2, Match: 3}},
-			want: []scheduleRow{{Round: 1, Match: 1}, {Round: 1, Match: 2}, {Round: 2, Match: 3}},
+			name:  "unpacked keeps the walk's rounds and dense numbers",
+			sched: packSchedule([]int{2, 2}, nil, allTwoFields(4)),
+			want:  []got{{1, 0}, {2, 0}, {3, 1}, {4, 1}},
 		},
 		{
-			name: "one gap adds one band",
-			rows: []scheduleRow{{Round: 1, Match: 1}, {Round: 2, Match: 3}},
-			want: []scheduleRow{{Round: 1, Match: 1}, {Round: 2, Match: 2, Break: true}, {Round: 2, Match: 3}},
+			name: "blocks skip the break and restart rounds per block",
+			sched: packSchedule([]int{2, 1, 2}, []schedgen.PackBlock{
+				{GroupID: 1, FirstMatch: 1, LastMatch: 3, Waves: []int{1, 2, 3}, Rounds: 2},
+				{GroupID: 2, FirstMatch: 5, LastMatch: 6, Waves: []int{5, 6}, BreakBefore: 1, Rounds: 1},
+			}, allTwoFields(5)),
+			want: []got{{1, 0}, {2, 0}, {3, 1}, {5, 0}, {6, 0}},
 		},
 		{
-			name: "a longer gap adds one band per number",
-			rows: []scheduleRow{{Round: 1, Match: 1}, {Round: 1, Match: 4}},
-			want: []scheduleRow{
-				{Round: 1, Match: 1},
-				{Round: 1, Match: 2, Break: true},
-				{Round: 1, Match: 3, Break: true},
-				{Round: 1, Match: 4},
-			},
+			name: "weave comes out in play order, alternating blocks",
+			sched: packSchedule([]int{2, 2}, []schedgen.PackBlock{
+				{GroupID: 1, FirstMatch: 1, LastMatch: 3, Waves: []int{1, 3}, Rounds: 1},
+				{GroupID: 2, FirstMatch: 2, LastMatch: 4, Waves: []int{2, 4}, Rounds: 1},
+			}, allTwoFields(4)),
+			want: []got{{1, 0}, {2, 0}, {3, 0}, {4, 0}},
 		},
 		{
-			name:     "one row cannot have a gap",
-			rows:     []scheduleRow{{Round: 1, Match: 7}},
-			want:     []scheduleRow{{Round: 1, Match: 7}},
-			bandNums: nil,
-		},
-		{
-			name: "empty input stays empty",
-			rows: nil,
-			want: nil,
+			name: "blocks without a recorded round count keep the walk index",
+			sched: packSchedule([]int{1, 1}, []schedgen.PackBlock{
+				{GroupID: 1, FirstMatch: 1, LastMatch: 1},
+				{GroupID: 2, FirstMatch: 2, LastMatch: 2},
+			}, allTwoFields(2)),
+			want: []got{{1, 0}, {2, 1}},
 		},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := insertBreakBands(tc.rows)
-			if len(got) != len(tc.want) {
-				t.Fatalf("rows = %d (%+v), want %d", len(got), got, len(tc.want))
-			}
-			for i := range got {
-				if got[i].Match != tc.want[i].Match || got[i].Round != tc.want[i].Round || got[i].Break != tc.want[i].Break {
-					t.Errorf("row %d = %+v, want %+v", i, got[i], tc.want[i])
-				}
-			}
-			for _, row := range got {
-				if row.Break && row.Completed {
-					t.Errorf("band row %d reports completed, so the display filter would drop it", row.Match)
-				}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if g := collect(scheduleWaves(tt.sched)); !slices.Equal(g, tt.want) {
+				t.Errorf("scheduleWaves = %v, want %v", g, tt.want)
 			}
 		})
 	}
@@ -680,37 +649,135 @@ func TestPackCostLine(t *testing.T) {
 }
 
 // TestBracketizationWarnings covers the generation-time reminder that a
-// bracketized phase wants one field per division, and that it only
-// applies to the roles that bracket.
+// bracketized phase wants one field per division: it only applies to the
+// roles that bracket, names the division, and is settled by a packing plan
+// that narrows the division to one of its pinned fields.
 func TestBracketizationWarnings(t *testing.T) {
-	oneField := []Field{{ID: 10, Name: "Arena", Divisions: []team.Division{{ID: 1}}}}
+	uil := team.Division{ID: 1, Name: "UIL Large"}
+	oneField := []Field{{ID: 10, Name: "Arena", Divisions: []team.Division{uil}}}
 	twoFields := []Field{
-		{ID: 10, Name: "Arena", Divisions: []team.Division{{ID: 1}}},
-		{ID: 11, Name: "Annex", Divisions: []team.Division{{ID: 1}}},
+		{ID: 10, Name: "Arena", Divisions: []team.Division{uil}},
+		{ID: 11, Name: "Annex", Divisions: []team.Division{uil}},
 	}
 
-	if got := bracketizationWarnings(RoleExhibition, twoFields); got != nil {
+	if got := bracketizationWarnings(RoleExhibition, twoFields, nil); got != nil {
 		t.Errorf("exhibition warnings = %q, want none", got)
 	}
-	if got := bracketizationWarnings(RoleSeeding, twoFields); got != nil {
+	if got := bracketizationWarnings(RoleSeeding, twoFields, nil); got != nil {
 		t.Errorf("seeding warnings = %q, want none", got)
 	}
-	if got := bracketizationWarnings(RoleSemifinal, oneField); got != nil {
+	if got := bracketizationWarnings(RoleSemifinal, oneField, nil); got != nil {
 		t.Errorf("single-field semifinal warnings = %q, want none", got)
 	}
 
 	// Wildcard is registered by the BEST module, so the game module
 	// compares it by name; it brackets like the other two.
 	for _, role := range []PhaseRole{RoleSemifinal, RoleFinal, PhaseRole("Wildcard")} {
-		got := bracketizationWarnings(role, twoFields)
+		got := bracketizationWarnings(role, twoFields, nil)
 		if len(got) != 1 {
 			t.Fatalf("%s warnings = %q, want one", role, got)
 		}
-		for _, want := range []string{"2 fields", "Arena", "Annex"} {
+		for _, want := range []string{"UIL Large", "2 fields", "Arena", "Annex"} {
 			if !strings.Contains(got[0], want) {
 				t.Errorf("%s warning %q does not mention %q", role, got[0], want)
 			}
 		}
+	}
+
+	narrowed := map[uint]team.DivisionPacking{1: {GroupID: 3, GroupName: "UIL", FieldID: 11}}
+	if got := bracketizationWarnings(RoleFinal, twoFields, narrowed); got != nil {
+		t.Errorf("narrowed-to-one-field warnings = %q, want none", got)
+	}
+
+	// A narrowed field that is not one of the division's pins is
+	// ignored by generation, so the division still plays on both.
+	stale := map[uint]team.DivisionPacking{1: {GroupID: 3, GroupName: "UIL", FieldID: 99}}
+	if got := bracketizationWarnings(RoleFinal, twoFields, stale); len(got) != 1 {
+		t.Errorf("stale narrowing warnings = %q, want one", got)
+	}
+
+	// A group member that is not narrowed keeps every pin.
+	grouped := map[uint]team.DivisionPacking{1: {GroupID: 3, GroupName: "UIL"}}
+	if got := bracketizationWarnings(RoleFinal, twoFields, grouped); len(got) != 1 {
+		t.Errorf("unnarrowed member warnings = %q, want one", got)
+	}
+
+	// A division row without a name falls back to its ID.
+	unnamed := []Field{
+		{ID: 10, Name: "Arena", Divisions: []team.Division{{ID: 7}}},
+		{ID: 11, Name: "Annex", Divisions: []team.Division{{ID: 7}}},
+	}
+	if got := bracketizationWarnings(RoleFinal, unnamed, nil); len(got) != 1 || !strings.Contains(got[0], "Division 7") {
+		t.Errorf("unnamed division warnings = %q, want one naming Division 7", got)
+	}
+}
+
+// TestSplitTeamsWithoutDivision covers which teams a division-aware
+// phase leaves out, and that a field with no divisions at all is left
+// whole for the flat fallback.
+func TestSplitTeamsWithoutDivision(t *testing.T) {
+	a := team.Team{ID: 1, Number: 101, Name: "Alpha", DivisionID: 5}
+	b := team.Team{ID: 2, Number: 102, Name: "Bravo"}
+	c := team.Team{ID: 3, Number: 103, Name: "Charlie", DivisionID: 6}
+
+	kept, dropped := splitTeamsWithoutDivision([]team.Team{a, b, c})
+	if len(kept) != 2 || kept[0].ID != 1 || kept[1].ID != 3 {
+		t.Errorf("kept = %+v, want Alpha and Charlie", kept)
+	}
+	if len(dropped) != 1 || dropped[0].ID != 2 {
+		t.Errorf("dropped = %+v, want Bravo", dropped)
+	}
+	w := noDivisionWarning(dropped)
+	for _, want := range []string{"1 selected team", "102 Bravo", "no division"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("warning %q does not mention %q", w, want)
+		}
+	}
+
+	kept, dropped = splitTeamsWithoutDivision([]team.Team{b})
+	if len(kept) != 1 || dropped != nil {
+		t.Errorf("all-undivided split = %+v / %+v, want everything kept", kept, dropped)
+	}
+	if got := noDivisionWarning(nil); got != "" {
+		t.Errorf("empty warning = %q, want none", got)
+	}
+}
+
+// TestPreviewLeavesOutTeamsWithoutDivision is the end-to-end case. A
+// selected team with no division used to be dropped silently when it
+// sorted last, and anywhere else it shifted the per-division team indices
+// so validation failed with "team 0 does not appear in schedule". The
+// team is created first here so it sorts first, the failing case; it is
+// now left out before generation and named.
+func TestPreviewLeavesOutTeamsWithoutDivision(t *testing.T) {
+	m, d := newTestModule(t)
+
+	stray := team.Team{Name: "Stray Team", Number: 799, RegionID: ensureDivisionRegion(t, d).ID}
+	if err := d.Omit("Division").Create(&stray).Error; err != nil {
+		t.Fatalf("create undivided team: %v", err)
+	}
+	if stray.DivisionID != 0 {
+		t.Fatalf("stray team division = %d, want 0", stray.DivisionID)
+	}
+
+	phase, fields, selected := seedWeaveEvent(t, m, d)
+
+	body := previewPackingSchedule(t, m, phase.ID, fields, append([]team.Team{stray}, selected...))
+	if !strings.Contains(body, "799 Stray Team") || !strings.Contains(body, "no division") {
+		t.Errorf("preview does not name the team left out:\n%s", body)
+	}
+
+	var count int64
+	if err := d.Model(&MatchPlacement{}).
+		Where("phase_id = ? AND team_id = ?", CandidatePhase, stray.ID).
+		Count(&count).Error; err != nil {
+		t.Fatalf("count stray placements: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("stray team has %d candidate placements, want 0", count)
+	}
+	if got := candidateMatchNumbers(t, d); len(got) != len(selected) {
+		t.Errorf("candidate placements = %d, want one per divided team (%d)", len(got), len(selected))
 	}
 }
 
@@ -921,13 +988,10 @@ func TestPreviewPackingBlocksNumberWavesAndBreak(t *testing.T) {
 			if code != 200 {
 				t.Fatalf("schedule page status = %d, want 200 (body %s)", code, page)
 			}
-			if has := strings.Contains(page, "schedule-break"); has != tc.wantBlockDoc {
-				t.Errorf("schedule page break band present = %v, want %v", has, tc.wantBlockDoc)
+			if strings.Contains(page, "schedule-break") {
+				t.Error("schedule page draws a break band; reserved numbers are simply skipped")
 			}
 			if tc.packing {
-				if !strings.Contains(page, "no matches at 3") {
-					t.Errorf("schedule page band does not name the reserved number:\n%s", page)
-				}
 				if strings.Contains(page, "<td>3</td>") {
 					t.Error("schedule page shows a match row for the reserved number")
 				}
@@ -1044,8 +1108,12 @@ func TestGenerateDivisionScheduleParsesPackLayout(t *testing.T) {
 // the numbers stay dense (the declared break leaves no gap), the block
 // table lists each pack's scattered numbers, and the accepted schedule
 // draws no break band.
-func TestPreviewPackingWeaveAlternatesWaves(t *testing.T) {
-	m, d := newTestModule(t)
+// seedWeaveEvent seeds two divisions in two pack groups, each pinned to
+// its own field, and a division-aware OneShot phase: the smallest event a
+// woven preview alternates (Alpha takes 1 and 3, Beta 2 and 4). It
+// returns the phase, the fields to post, and every team.
+func seedWeaveEvent(t *testing.T, m *Module, d *db.DB) (GamePhase, []Field, []team.Team) {
+	t.Helper()
 	ctx := context.Background()
 	region := ensureDivisionRegion(t, d)
 
@@ -1089,7 +1157,30 @@ func TestPreviewPackingWeaveAlternatesWaves(t *testing.T) {
 		selected = append(selected, teams...)
 	}
 
+	return phase, fields, selected
+}
+
+// scheduleGridRows reads the (R, M) pair of every grid row, in page order,
+// from a rendered preview or schedule page.
+func scheduleGridRows(body string) [][2]int {
+	re := regexp.MustCompile(`<tr>\s*<td>(\d+)</td>\s*<td>(\d+)</td>`)
+	var rows [][2]int
+	for _, m := range re.FindAllStringSubmatch(body, -1) {
+		r, _ := strconv.Atoi(m[1])
+		n, _ := strconv.Atoi(m[2])
+		rows = append(rows, [2]int{r, n})
+	}
+	return rows
+}
+
+func TestPreviewPackingWeaveAlternatesWaves(t *testing.T) {
+	m, d := newTestModule(t)
+	phase, fields, selected := seedWeaveEvent(t, m, d)
+
 	body := previewPackingSchedule(t, m, phase.ID, fields, selected, "pack_layout", "weave")
+	if strings.Contains(body, `type="hidden" name="pack_layout"`) {
+		t.Error("preview's Accept form still carries pack_layout, which Accept never reads")
+	}
 	if got := candidateMatchNumbers(t, d); !slices.Equal(got, []int{1, 1, 2, 2, 3, 3, 4, 4}) {
 		t.Errorf("placement match numbers = %v, want [1 1 2 2 3 3 4 4]", got)
 	}
@@ -1100,6 +1191,20 @@ func TestPreviewPackingWeaveAlternatesWaves(t *testing.T) {
 	}
 	if strings.Contains(body, "end to end") {
 		t.Error("preview still describes the blocks layout under weave")
+	}
+	// The grid runs in play order with each pack's single round
+	// shown as round 1; walking the block-major Rounds instead read
+	// 1, 3 then 2, 4 under a "round 2", which looked like blocks.
+	want := [][2]int{{1, 1}, {1, 2}, {1, 3}, {1, 4}}
+	if got := scheduleGridRows(body); !slices.Equal(got, want) {
+		t.Errorf("preview grid (R, M) = %v, want %v", got, want)
+	}
+	var rounds []int
+	if err := d.Model(&MatchPlacement{}).Where("phase_id = ?", CandidatePhase).Distinct("round").Pluck("round", &rounds).Error; err != nil {
+		t.Fatalf("candidate rounds: %v", err)
+	}
+	if !slices.Equal(rounds, []int{0}) {
+		t.Errorf("candidate rounds = %v, want [0]: each pack plays one round", rounds)
 	}
 
 	code, _, _ := routerReq(t, m, adminContext(), "POST",
@@ -1115,6 +1220,75 @@ func TestPreviewPackingWeaveAlternatesWaves(t *testing.T) {
 	}
 	if strings.Contains(page, "schedule-break") {
 		t.Error("schedule page draws a break band although weaving leaves no gap")
+	}
+	if got := scheduleGridRows(page); !slices.Equal(got, want) {
+		t.Errorf("accepted schedule (R, M) = %v, want %v", got, want)
+	}
+}
+
+// TestPhaseScheduleShowsProposal covers reviewing a candidate after its
+// preview page is gone: the next phase up, with no schedule of its own,
+// shows the stored candidate marked (Proposed) with an Accept form for a
+// scheduler, and nothing else ever does.
+func TestPhaseScheduleShowsProposal(t *testing.T) {
+	m, d := newTestModule(t)
+	phase, fields, selected := seedWeaveEvent(t, m, d)
+	later := createPhase(t, d, GamePhase{Name: "Later Phase", ScheduleType: "OneShot"})
+
+	schedulePage := func(ctx context.Context, id uint) string {
+		t.Helper()
+		code, body, _ := routerReq(t, m, ctx, "GET", fmt.Sprintf("/ui/mod/game/schedule/phases/%d", id), "")
+		if code != 200 {
+			t.Fatalf("schedule page %d status = %d, want 200", id, code)
+		}
+		return body
+	}
+	acceptForm := fmt.Sprintf(`action="%d/accept-schedule"`, phase.ID)
+
+	// No candidate yet: nothing is proposed anywhere.
+	if body := schedulePage(adminContext(), phase.ID); strings.Contains(body, "(Proposed)") {
+		t.Error("phase shows a proposal before any preview")
+	}
+	_, list, _ := routerReq(t, m, adminContext(), "GET", "/ui/mod/game/schedule/", "")
+	if strings.Contains(list, "View Schedule (Proposed)") {
+		t.Error("phase list offers a proposal before any preview")
+	}
+
+	previewPackingSchedule(t, m, phase.ID, fields, selected, "pack_layout", "weave")
+
+	body := schedulePage(adminContext(), phase.ID)
+	if !strings.Contains(body, "(Proposed)") {
+		t.Fatal("next phase up does not show the stored candidate as proposed")
+	}
+	if got, want := scheduleGridRows(body), [][2]int{{1, 1}, {1, 2}, {1, 3}, {1, 4}}; !slices.Equal(got, want) {
+		t.Errorf("proposed grid (R, M) = %v, want %v", got, want)
+	}
+	if !strings.Contains(body, acceptForm) {
+		t.Error("proposed schedule offers a scheduler no Accept form")
+	}
+	if body := schedulePage(noPermContext(), phase.ID); strings.Contains(body, acceptForm) {
+		t.Error("proposed schedule offers Accept without GAME:SCHEDULE")
+	}
+	if body := schedulePage(adminContext(), later.ID); strings.Contains(body, "(Proposed)") {
+		t.Error("a phase that is not next up shows the candidate")
+	}
+	_, list, _ = routerReq(t, m, adminContext(), "GET", "/ui/mod/game/schedule/", "")
+	if !strings.Contains(list, "View Schedule (Proposed)") {
+		t.Error("phase list does not link the proposal")
+	}
+
+	code, _, _ := routerReq(t, m, adminContext(), "POST",
+		fmt.Sprintf("/ui/mod/game/schedule/phases/%d/accept-schedule", phase.ID), "")
+	if code != 303 {
+		t.Fatalf("accept status = %d, want 303", code)
+	}
+
+	// Accepted: the phase shows its own schedule and the candidate is gone.
+	if body := schedulePage(adminContext(), phase.ID); strings.Contains(body, "(Proposed)") {
+		t.Error("accepted schedule still marked proposed")
+	}
+	if body := schedulePage(adminContext(), later.ID); strings.Contains(body, "(Proposed)") {
+		t.Error("next phase shows a proposal after the candidate was accepted")
 	}
 }
 
