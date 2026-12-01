@@ -13,6 +13,24 @@
       </div>
       {% endif %}
       {% if contestName %}<p class="subtitle">{{ contestName }}</p>{% endif %}
+      {% if showControls %}
+      {% comment %}The noprint wrapper is needed: Bulma's two-class .field.is-grouped display rule outranks .noprint on the form itself.{% endcomment %}
+      <div class="noprint">
+      <form method="get" class="field is-grouped is-grouped-multiline is-align-items-center schedule-show">
+        <span class="control has-text-weight-semibold">Show:</span>
+        <label class="control checkbox"><input type="checkbox" name="show" value="number"{% if show.Number %} checked{% endif %}> Number</label>
+        <label class="control checkbox"><input type="checkbox" name="show" value="name"{% if show.Name %} checked{% endif %}> Name</label>
+        <label class="control checkbox"><input type="checkbox" name="show" value="dn"{% if show.DN %} checked{% endif %}> Driver (DN)</label>
+        {% if showAll %}<input type="hidden" name="all" value="1">{% endif %}
+        <div class="control"><button class="button is-small" type="submit">Apply</button></div>
+      </form>
+      </div>
+      {% if dnUnavailable %}
+      <div class="notification is-warning is-light noprint">Driver numbers are not available: no driver rosters are loaded for this phase.</div>
+      {% elif show.DN %}
+      <p class="is-size-7 schedule-legend">D1, D2, … = the roster number of the driver up for the match.</p>
+      {% endif %}
+      {% endif %}
       <table class="table schedule-table">
         <colgroup><col class="schedule-rm" /><col class="schedule-rm" /></colgroup>
         <thead>
@@ -41,7 +59,7 @@
                 {% for position in positions %}
                   {% if row.Placements[field.ID + "-" + position.ID] %}
                     {% with team=row.Placements[field.ID + "-" + position.ID] %}
-                      <td style="background-color: #{% if row.Match%2 == 0 %}{{ position.Color1 }}{% else %}{{ position.Color2 }}{% endif %}; color: black;">{{ team.Name }}</td>
+                      <td style="background-color: #{% if row.Match%2 == 0 %}{{ position.Color1 }}{% else %}{{ position.Color2 }}{% endif %}; color: black;">{% if row.Labels %}{{ row.Labels[field.ID + "-" + position.ID] }}{% else %}{{ team.Name }}{% endif %}</td>
                     {% endwith %}
                   {% else %}
                     <td style="background-color: #{% if row.Match%2 == 0 %}{{ position.Color1 }}{% else %}{{ position.Color2 }}{% endif %}; color: black;"></td>

@@ -178,6 +178,13 @@ type scheduleRow struct {
 	Match      int
 	Placements map[string]team.Team
 	Completed  bool
+
+	// Drivers holds the driver number (DN) up in each placement, keyed
+	// like Placements; absent when unknown.  Labels, when non-nil, is
+	// each cell's composed text (see schedule_show.go); nil means the
+	// cell shows the team name.
+	Drivers map[string]int
+	Labels  map[string]string
 }
 
 // scheduleSlot is one team's slot in a match, the input to
@@ -196,6 +203,10 @@ type scheduleSlot struct {
 	PositionName string
 	Team         team.Team
 	State        MatchState
+
+	// DN is the roster number of the driver up in this slot, 0 when
+	// unknown or not asked for (see assignSlotDrivers).
+	DN int
 }
 
 // phaseScheduleSlots loads a phase's match placements as schedule
@@ -256,7 +267,14 @@ func buildScheduleRows(slots []scheduleSlot) []scheduleRow {
 			})
 		}
 		row := &rows[len(rows)-1]
-		row.Placements[fmt.Sprintf("%d-%d", s.FieldID, s.PositionID)] = s.Team
+		key := fmt.Sprintf("%d-%d", s.FieldID, s.PositionID)
+		row.Placements[key] = s.Team
+		if s.DN > 0 {
+			if row.Drivers == nil {
+				row.Drivers = make(map[string]int)
+			}
+			row.Drivers[key] = s.DN
+		}
 		if s.State != MatchStateComplete && s.State != MatchStateNoShow && s.State != MatchStateDisqualified {
 			row.Completed = false
 		}
@@ -376,7 +394,19 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// The cell contents are composable (?show=, schedule_show.go).
+	// Driver numbers are worked out over the whole phase before the
+	// completed-match filter below, so a DN never shifts as matches
+	// finish.  A proposed schedule rotates as the phase it is for.
+	show := parseScheduleShow(r.URL.Query())
+	dnUnavailable := false
+	if show.DN {
+		a := m.driverAssignerFor(r.Context(), phase)
+		dnUnavailable = a == nil
+		assignSlotDrivers(slots, a)
+	}
 	schedule := buildScheduleRows(slots)
+	applyScheduleShow(schedule, show)
 
 	fields, err := gorm.G[Field](m.db.DB).
 		Preload("Divisions", nil).
@@ -418,6 +448,11 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 		"positions": positions,
 		"schedule":  schedule,
 		"proposed":  proposed,
+
+		"showControls":  true,
+		"show":          show,
+		"showAll":       showAll,
+		"dnUnavailable": dnUnavailable,
 	}
 
 	switch r.URL.Query().Get("format") {
@@ -428,7 +463,12 @@ func (m *Module) uiViewPhaseSchedule(w http.ResponseWriter, r *http.Request) {
 			cFields := []string{}
 			for _, field := range fields {
 				for _, position := range positions {
-					cFields = append(cFields, row.Placements[fmt.Sprintf("%d-%d", field.ID, position.ID)].Name)
+					key := fmt.Sprintf("%d-%d", field.ID, position.ID)
+					cell := row.Placements[key].Name
+					if row.Labels != nil {
+						cell = row.Labels[key]
+					}
+					cFields = append(cFields, cell)
 				}
 			}
 			slog.Debug("Schedule CSV", "row", cFields)
