@@ -23,14 +23,18 @@
       <section class="schedule-team-block{% if forloop.First %} schedule-sheet-first{% endif %} mb-5">
         <h3 class="title is-5">{{ block.Team.Name }} ({{ block.Team.Number }}){% if phase.DivisionAware %} &ndash; {{ block.Team.Division.Name }}{% endif %}</h3>
         <p class="schedule-sheet-context">{{ phase.Name | capfirst }} schedule</p>
+        {% if block.Drivers %}
+          <p class="schedule-team-drivers">Roster: {{ block.Drivers }} driver{{ block.Drivers|pluralize }}{% if block.FirstDriver %} &middot; starts with #{{ block.FirstDriver }} this phase{% endif %}</p>
+        {% endif %}
         <table class="table schedule-table schedule-team-table">
-          <colgroup><col class="schedule-rm" /><col class="schedule-rm" /><col class="schedule-team-meta" /><col class="schedule-team-meta" /><col class="schedule-team-players" /></colgroup>
+          <colgroup><col class="schedule-rm" /><col class="schedule-rm" /><col class="schedule-team-meta" /><col class="schedule-team-meta" />{% if drivers %}<col class="schedule-team-meta" />{% endif %}<col class="schedule-team-players" /></colgroup>
           <thead>
             <tr>
               <th>R</th>
               <th>M</th>
               <th class="schedule-team-meta">Field</th>
               <th class="schedule-team-meta">Position</th>
+              {% if drivers %}<th class="schedule-team-meta">Driver</th>{% endif %}
               <th>Playing With</th>
             </tr>
           </thead>
@@ -41,6 +45,7 @@
                 <td>{{ row.Match }}</td>
                 <td class="schedule-team-meta">{{ row.FieldName }}</td>
                 <td class="schedule-team-meta">{{ row.Position | capfirst }}</td>
+                {% if drivers %}<td class="schedule-team-meta schedule-team-driver">{% if row.Driver %}#{{ row.Driver.Number }}{% if row.Driver.Named %} {{ row.Driver.Name }}{% endif %}{% else %}&mdash;{% endif %}</td>{% endif %}
                 <td>{{ row.Others | join:", " }}</td>
               </tr>
             {% endfor %}

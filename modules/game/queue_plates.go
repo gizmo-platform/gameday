@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"gorm.io/gorm"
 
+	"github.com/gizmo-platform/gameday/modules"
 	"github.com/gizmo-platform/gameday/modules/team"
 )
 
@@ -39,6 +40,10 @@ const queuePlateIndexCount = 3
 type queuePlateSegment struct {
 	Position FieldPosition
 	Team     team.Team
+
+	// Driver is the roster driver up for this match, nil when the team
+	// has no driver roster (see drivers.go).
+	Driver *modules.Driver
 }
 
 // queuePlateField is one field's row on the plate, keeping the
@@ -146,6 +151,21 @@ func (m *Module) queuePlateFor(ctx context.Context, offset int) (*queuePlate, er
 		return placements[i].PositionID < placements[j].PositionID
 	})
 
+	// Who drives: a team's k for this match is how many of its
+	// placements in the phase come before it.
+	assigner := m.driverAssignerFor(ctx, *phase)
+	var before map[uint]int
+	if assigner != nil {
+		ids := make([]uint, 0, len(placements))
+		for _, p := range placements {
+			ids = append(ids, p.TeamID)
+		}
+		if before, err = m.teamPlacementsBefore(ctx, phase.ID, match, ids); err != nil {
+			slog.Warn("Error counting placements for driver rotation", "error", err, "phase", phase.ID)
+			assigner = nil
+		}
+	}
+
 	plate := &queuePlate{
 		Phase:  phase.Name,
 		Label:  queuePlateLabel(offset),
@@ -164,6 +184,7 @@ func (m *Module) queuePlateFor(ctx context.Context, offset int) (*queuePlate, er
 		plate.Fields[i].Segments = append(plate.Fields[i].Segments, queuePlateSegment{
 			Position: p.Position,
 			Team:     p.Team,
+			Driver:   assigner.driver(p.TeamID, before[p.TeamID]),
 		})
 	}
 	return plate, nil
@@ -171,6 +192,14 @@ func (m *Module) queuePlateFor(ctx context.Context, offset int) (*queuePlate, er
 
 // queuePlateTeamData is the JSON shape of one team on a queue plate.
 type queuePlateTeamData struct {
+	Number int                   `json:"number"`
+	Name   string                `json:"name"`
+	Driver *queuePlateDriverData `json:"driver,omitempty"`
+}
+
+// queuePlateDriverData is the driver up for a team on a queue plate:
+// the roster number and the display name ("Driver #N" when unnamed).
+type queuePlateDriverData struct {
 	Number int    `json:"number"`
 	Name   string `json:"name"`
 }
@@ -234,13 +263,20 @@ func queuePlateDataFrom(plate *queuePlate) queuePlateData {
 			Segments: make([]queuePlateSegmentData, 0, len(group.Segments)),
 		}
 		for _, segment := range group.Segments {
+			teamData := &queuePlateTeamData{
+				Number: segment.Team.Number,
+				Name:   segment.Team.Name,
+			}
+			if segment.Driver != nil {
+				teamData.Driver = &queuePlateDriverData{
+					Number: segment.Driver.Number,
+					Name:   segment.Driver.Name,
+				}
+			}
 			row.Segments = append(row.Segments, queuePlateSegmentData{
 				Position: segment.Position.Name,
 				Color:    segment.Position.Color2,
-				Team: &queuePlateTeamData{
-					Number: segment.Team.Number,
-					Name:   segment.Team.Name,
-				},
+				Team:     teamData,
 			})
 		}
 		data.Fields = append(data.Fields, row)

@@ -1,0 +1,55 @@
+{% extends "../../base.p2" %}
+
+{% block title %}Driver Rosters{% endblock %}
+
+{% block content %}
+  <div class="box">
+    <div class="content">
+      <h2>Driver Rosters</h2>
+      <p>
+        Set how many drivers each team brings; a team starts with 5. Drivers take turns in roster order,
+        and the rotation carries on from one phase to the next (exhibition phases do not count).
+        Unnamed drivers show as <em>Driver #N</em>; use Names to give a driver a name.
+      </p>
+    </div>
+
+    <table class="table is-fullwidth">
+      <thead>
+        <tr>
+          <th>Number</th>
+          <th>Team</th>
+          <th>Division</th>
+          <th>Drivers</th>
+          <th>Roster</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr{% if row.Saved %} class="is-selected"{% endif %} id="team-{{ row.Team.ID }}">
+            <td>{{ row.Team.Number }}</td>
+            <td>{{ row.Team.Name }}</td>
+            <td>{{ row.Team.Division.Name }}</td>
+            <td>
+              <form method="post" action="{{ basePath }}/{{ row.Team.ID }}/count" class="field has-addons">
+                <div class="control">
+                  <input class="input is-small" style="width: 5em;" type="number" name="count"
+                         min="1" max="{{ maxDrivers }}" value="{{ row.Drivers|length }}" aria-label="Driver count for team {{ row.Team.Number }}">
+                </div>
+                <div class="control">
+                  <button class="button is-small is-link" type="submit">Save</button>
+                </div>
+              </form>
+            </td>
+            <td>{% if row.Drivers %}{{ row.Names }}{% else %}&mdash;{% endif %}</td>
+            <td><a class="button is-small" href="{{ basePath }}/{{ row.Team.ID }}">Names</a></td>
+          </tr>
+        {% empty %}
+          <tr>
+            <td colspan="6">No teams found.</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

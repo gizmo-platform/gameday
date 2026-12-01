@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"gorm.io/gorm"
 
+	"github.com/gizmo-platform/gameday/modules"
 	"github.com/gizmo-platform/gameday/modules/team"
 )
 
@@ -24,6 +25,10 @@ type teamScheduleRow struct {
 	FieldName string
 	Position  string
 	Others    []string
+
+	// Driver is the roster driver up for this match, nil when the
+	// team has no driver roster (see drivers.go).
+	Driver *modules.Driver
 }
 
 // teamScheduleBlock is one team's complete schedule: every match the
@@ -32,6 +37,12 @@ type teamScheduleRow struct {
 type teamScheduleBlock struct {
 	Team team.Team
 	Rows []teamScheduleRow
+
+	// Drivers is the size of the team's driver roster and FirstDriver
+	// the roster number up for the team's first match of the phase;
+	// both are 0 when the team has no roster.
+	Drivers     int
+	FirstDriver int
 }
 
 // buildTeamSchedules groups slots into one block per team: blocks
@@ -96,6 +107,29 @@ func buildTeamSchedules(slots []scheduleSlot) []teamScheduleBlock {
 	return out
 }
 
+// applyDrivers fills in which driver is up for each row.  A block's
+// rows are already in match order, so a row's index is the k of the
+// rotation (see drivers.go).  It reports whether any team has a
+// roster, which is what puts the Driver column on the page.
+func applyDrivers(blocks []teamScheduleBlock, a *driverAssigner) bool {
+	found := false
+	for i := range blocks {
+		b := &blocks[i]
+		b.Drivers = a.count(b.Team.ID)
+		if b.Drivers == 0 {
+			continue
+		}
+		found = true
+		for k := range b.Rows {
+			b.Rows[k].Driver = a.driver(b.Team.ID, k)
+		}
+		if len(b.Rows) > 0 && b.Rows[0].Driver != nil {
+			b.FirstDriver = b.Rows[0].Driver.Number
+		}
+	}
+	return found
+}
+
 // uiViewPhaseTeamSchedules renders one compact schedule block per team
 // for a phase, each block starting a fresh printed page so a single
 // print job produces one sheet per team.  Teams come from the phase's
@@ -122,6 +156,7 @@ func (m *Module) uiViewPhaseTeamSchedules(w http.ResponseWriter, r *http.Request
 		return
 	}
 	blocks := buildTeamSchedules(slots)
+	drivers := applyDrivers(blocks, m.driverAssignerFor(r.Context(), phase))
 
 	noTeamMatch := false
 	if nums := r.URL.Query()["team"]; len(nums) > 0 {
@@ -145,6 +180,7 @@ func (m *Module) uiViewPhaseTeamSchedules(w http.ResponseWriter, r *http.Request
 		"phase":       phase,
 		"blocks":      blocks,
 		"noTeamMatch": noTeamMatch,
+		"drivers":     drivers,
 		"backPhases":  path.Join(m.basePath, "schedule"),
 	})
 }

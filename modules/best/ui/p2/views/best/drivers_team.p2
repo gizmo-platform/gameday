@@ -1,0 +1,55 @@
+{% extends "../../base.p2" %}
+
+{% block title %}Drivers &ndash; {{ team.Name }}{% endblock %}
+
+{% block content %}
+  <div class="box">
+    <div class="content">
+      <h2>Drivers &ndash; {{ team.Name }} ({{ team.Number }})</h2>
+      <p>Drivers take turns in this order. A name is optional; a driver without one shows as <em>Driver #N</em>.</p>
+    </div>
+
+    {% if saved %}
+      <div class="notification is-success is-light">Roster saved.</div>
+    {% endif %}
+
+    <form method="post">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Driver</th>
+            <th>Name</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in drivers %}
+            <tr>
+              <td>#{{ d.Number }}</td>
+              <td>
+                <input class="input" type="text" name="name_{{ d.Number }}" value="{{ d.Name }}"
+                       placeholder="{{ d.Placeholder }}" maxlength="64" aria-label="Name for driver {{ d.Number }}">
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="2">This team has no drivers yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <div class="buttons">
+        <button class="button is-link" type="submit" name="action" value="save">Save</button>
+        {% if canAdd %}
+          <button class="button" type="submit" name="action" value="add">Add Driver</button>
+        {% else %}
+          <span class="button is-disabled" aria-disabled="true" title="A team can have at most {{ maxDrivers }} drivers">Add Driver</span>
+        {% endif %}
+        {% if canRemove %}
+          <button class="button is-danger is-outlined" type="submit" name="action" value="remove">Remove Last Driver</button>
+        {% endif %}
+        <a class="button" href="{{ backList }}">Back to Rosters</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

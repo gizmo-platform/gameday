@@ -113,6 +113,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .queue-team-driver {
+    font-size: 1.05em;
+    font-weight: 800;
+    color: black;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .queue-team-name {
     font-size: 1.05em;
     font-weight: 600;
@@ -143,6 +151,9 @@
           <div class="queue-segment plate-solid" style="background-color: #{{ segment.Position.Color2 }}; color: black;">
             <div class="queue-team-number">{{ segment.Team.Number }}</div>
             <div class="queue-team-name">{{ segment.Team.Name }}</div>
+{% if segment.Driver %}
+            <div class="queue-team-driver">{{ segment.Driver.Name }}</div>
+{% endif %}
           </div>
 {% endfor %}
         </div>
@@ -280,6 +291,9 @@
         cell.style.color = "black";
         cell.appendChild(el("queue-team-number", seg.team ? String(seg.team.number) : ""));
         cell.appendChild(el("queue-team-name", seg.team ? seg.team.name : ""));
+        if (seg.team && seg.team.driver) {
+          cell.appendChild(el("queue-team-driver", seg.team.driver.name));
+        }
         holder.appendChild(cell);
       }
       row.appendChild(holder);

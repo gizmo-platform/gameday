@@ -23,6 +23,11 @@ const (
 
 	PermissionAdmin = "ADMIN"
 
+	// PermissionDrivers lets check-in staff maintain driver rosters
+	// without seeing scores or awards.  BEST:ADMIN covers it through
+	// the usual module-admin escalation.
+	PermissionDrivers = "DRIVERS"
+
 	// RoleWildcard is the phase role BEST uses to find the wildcard
 	// phase's rankings.  It is registered with the game module's role
 	// registry from init(), since wildcard semantics belong to BEST,
@@ -73,7 +78,7 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 	}
 
 	if m.ws != nil {
-		for _, p := range []string{PermissionAdmin} {
+		for _, p := range []string{PermissionAdmin, PermissionDrivers} {
 			if err := m.ws.InstallPermission(context.Background(), ModuleName, p); err != nil {
 				return nil
 			}
@@ -84,8 +89,25 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 	game.RegisterAdvancementFilter(nb.Name(), nb)
 	unifiedTieBreaker = nb.TieBreaker
 	registerTieBreaker()
+	// Only a module with a database can serve rosters; lint builds the
+	// module with nil arguments just to register its names.
+	if db != nil {
+		modules.RegisterDriverRoster(driverRoster{m: m})
+	}
 
 	pAdmin := web.Permission{Module: ModuleName, Grant: PermissionAdmin}
+	pDrivers := web.Permission{Module: ModuleName, Grant: PermissionDrivers}
+
+	// The driver rosters sit outside the admin group below, whose
+	// RequirePermission(pAdmin) would otherwise turn away check-in
+	// staff holding only BEST:DRIVERS.
+	m.r.Route("/drivers", func(r chi.Router) {
+		r.Get("/", m.ws.GuardRoute(pDrivers, m.uiViewDrivers))
+		r.Get("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeam))
+		r.Post("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeamSubmit))
+		r.Post("/{team_id}/count", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetCount))
+	})
+
 	m.r.Route("/", func(r chi.Router) {
 		r.Use(m.ws.RequirePermission(pAdmin))
 
@@ -110,6 +132,7 @@ func (m *Module) Migrate() error {
 	if err := m.db.AutoMigrate(
 		ScoreType{},
 		TeamScoreValue{},
+		TeamDriver{},
 	); err != nil {
 		return err
 	}
@@ -165,6 +188,10 @@ func (m *Module) NavList(prefix string) []web.NavElement {
 			Text:       "Bulk Import",
 			Target:     path.Join(prefix, "/scores/import"),
 			Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
+		}, {
+			Text:       "Drivers",
+			Target:     path.Join(prefix, "/drivers"),
+			Permission: web.Permission{Module: ModuleName, Grant: PermissionDrivers},
 		}},
 	}}
 }
