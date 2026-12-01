@@ -12,6 +12,15 @@
     {% if saved %}
       <div class="notification is-success is-light">Roster saved.</div>
     {% endif %}
+    {% if deactivated %}
+      <div class="notification is-success is-light">Driver #{{ deactivated }} is inactive from {{ changedFrom }} and will be skipped in the rotation. Every other driver keeps their number.</div>
+    {% endif %}
+    {% if reactivated %}
+      <div class="notification is-success is-light">Driver #{{ reactivated }} is back in the rotation from {{ changedFrom }}.</div>
+    {% endif %}
+    {% if nextUp %}
+      <p class="mb-4">Next up: <strong>#{{ nextUp.Number }}{% if nextUp.Named %} {{ nextUp.Name }}{% endif %}</strong> (from {{ nextUpAt }}).</p>
+    {% endif %}
 
     <form method="post">
       <table class="table">
@@ -24,7 +33,7 @@
         <tbody>
           {% for d in drivers %}
             <tr>
-              <td>#{{ d.Number }}</td>
+              <td>#{{ d.Number }}{% if d.Inactive %} <span class="tag is-warning is-light">Inactive</span>{% endif %}</td>
               <td>
                 <input class="input" type="text" name="name_{{ d.Number }}" value="{{ d.Name }}"
                        placeholder="{{ d.Placeholder }}" maxlength="64" aria-label="Name for driver {{ d.Number }}">
@@ -52,4 +61,80 @@
       </div>
     </form>
   </div>
+
+  {% if canDeactivate %}
+  <div class="box">
+    <div class="content">
+      <h3>Deactivate a Driver</h3>
+      <p>
+        Takes a driver out of the rotation from the chosen match. Nobody's number changes: the
+        driver is simply skipped whenever they would have come up. If they were due at that match,
+        the next active driver takes the turn. Matches before it keep the drivers they had.
+      </p>
+    </div>
+    <form method="post" action="{{ team.ID }}/deactivate">
+      <div class="field is-grouped is-grouped-multiline">
+        <div class="control">
+          <label class="label" for="deactivate-number">Driver</label>
+          <div class="select">
+            <select id="deactivate-number" name="number">
+              {% for d in activeDrivers %}
+                <option value="{{ d.Number }}">#{{ d.Number }} {{ d.DisplayName }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="control">
+          <label class="label" for="deactivate-from">Effective from</label>
+          <div class="select">
+            <select id="deactivate-from" name="from">
+              {% for o in dropOptions %}
+                <option value="{{ o.Value }}"{% if o.Selected %} selected{% endif %}>{{ o.Label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="control is-align-self-flex-end">
+          <button class="button is-danger" type="submit">Deactivate</button>
+        </div>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if inactive %}
+  <div class="box">
+    <div class="content">
+      <h3>Reactivate a Driver</h3>
+      <p>Puts a driver back into the rotation, in number order, from the chosen match. Whoever is due there still drives.</p>
+    </div>
+    <form method="post" action="{{ team.ID }}/reactivate">
+      <div class="field is-grouped is-grouped-multiline">
+        <div class="control">
+          <label class="label" for="reactivate-number">Driver</label>
+          <div class="select">
+            <select id="reactivate-number" name="number">
+              {% for d in inactive %}
+                <option value="{{ d.Number }}">#{{ d.Number }} {{ d.DisplayName }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="control">
+          <label class="label" for="reactivate-from">Effective from</label>
+          <div class="select">
+            <select id="reactivate-from" name="from">
+              {% for o in dropOptions %}
+                <option value="{{ o.Value }}"{% if o.Selected %} selected{% endif %}>{{ o.Label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="control is-align-self-flex-end">
+          <button class="button" type="submit">Reactivate</button>
+        </div>
+      </div>
+    </form>
+  </div>
+  {% endif %}
 {% endblock %}

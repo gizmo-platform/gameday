@@ -62,6 +62,7 @@ type Module struct {
 	ws *web.Server
 
 	gm GameModule
+	rs RotationSource
 
 	basePath string
 }
@@ -75,6 +76,9 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 
 	if gm, ok := deps["game"].(GameModule); ok {
 		m.gm = gm
+	}
+	if rs, ok := deps["game"].(RotationSource); ok {
+		m.rs = rs
 	}
 
 	if m.ws != nil {
@@ -106,6 +110,8 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 		r.Get("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeam))
 		r.Post("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeamSubmit))
 		r.Post("/{team_id}/count", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetCount))
+		r.Post("/{team_id}/deactivate", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetActive(false)))
+		r.Post("/{team_id}/reactivate", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetActive(true)))
 	})
 
 	m.r.Route("/", func(r chi.Router) {
@@ -133,6 +139,7 @@ func (m *Module) Migrate() error {
 		ScoreType{},
 		TeamScoreValue{},
 		TeamDriver{},
+		DriverAnchor{},
 	); err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"log/slog"
+	"sort"
 
 	"gorm.io/gorm"
 
@@ -15,31 +16,26 @@ import (
 // registers a modules.DriverRoster (BEST); this file only works out
 // who is up.
 //
-// The rotation is purely positional.  A team's k-th placement
-// (0-based, in match order) in phase P is driven by roster entry
-//
-//	(offset + k) mod N
-//
-// where offset is the number of the team's placements in every phase
-// that comes before P in phaseSequence.  Every scheduled placement
+// The rotation is positional.  A team's competitive placements are
+// numbered 0, 1, 2, ... across every non-Exhibition phase in
+// phaseSequence order, in match order within a phase: the rotation
+// index.  The k-th placement (0-based) of phase P has rotation index
+// offset + k, where offset is the number of the team's placements in
+// the phases before P.  The driver for rotation index j is
+// modules.DriverAt: j mod N over the roster while its size has never
+// changed, and otherwise taken from the rotation anchors the roster
+// editor records at each change (see modules.RotationAnchor), so a
+// mid-phase change neither rewrites past matches nor skips the driver
+// who was due.  Every scheduled placement
 // uses up a turn whatever its result (a no-show or disqualification
 // still counts), so a printed sheet never goes stale because of a
 // result.  Exhibition phases are practice: they neither show drivers
 // nor advance the rotation.
 
-// driverIndex is the 0-based roster index for a team's k-th placement
-// in a phase, given its roster size and the placements it played
-// before the phase; -1 when the team has no roster.
-func driverIndex(count, offset, k int) int {
-	if count <= 0 || offset < 0 || k < 0 {
-		return -1
-	}
-	return (offset + k) % count
-}
-
 // driverAssigner answers "which driver is up" for one phase.
 type driverAssigner struct {
 	rosters map[uint][]modules.Driver
+	anchors map[uint][]modules.RotationAnchor
 	offsets map[uint]int
 }
 
@@ -57,13 +53,10 @@ func (a *driverAssigner) driver(teamID uint, k int) *modules.Driver {
 	if a == nil {
 		return nil
 	}
-	roster := a.rosters[teamID]
-	i := driverIndex(len(roster), a.offsets[teamID], k)
-	if i < 0 {
+	if k < 0 || len(a.rosters[teamID]) == 0 {
 		return nil
 	}
-	d := roster[i]
-	return &d
+	return modules.DriverAt(a.offsets[teamID]+k, a.rosters[teamID], a.anchors[teamID])
 }
 
 // driverAssignerFor builds the assigner for a phase.  It is nil when
@@ -86,12 +79,17 @@ func (m *Module) driverAssignerFor(ctx context.Context, phase GamePhase) *driver
 	if len(rosters) == 0 {
 		return nil
 	}
+	anchors, err := provider.RotationAnchors(ctx)
+	if err != nil {
+		slog.Warn("Error loading driver rotation anchors", "error", err)
+		return nil
+	}
 	offsets, err := m.driverOffsets(ctx, phase)
 	if err != nil {
 		slog.Warn("Error computing driver rotation offsets", "error", err, "phase", phase.ID)
 		return nil
 	}
-	return &driverAssigner{rosters: rosters, offsets: offsets}
+	return &driverAssigner{rosters: rosters, anchors: anchors, offsets: offsets}
 }
 
 // driverOffsets counts each team's placements in the phases that come
@@ -170,4 +168,86 @@ func (m *Module) teamPlacementsBefore(ctx context.Context, phaseID uint, match i
 		out[r.TeamID] = r.N
 	}
 	return out, nil
+}
+
+// RotationSlot is one of a team's competitive placements in rotation
+// order: Index is its rotation index (see the top of this file).
+// Started is true once the match is under way or done (anything but
+// Scheduled or Queued), which is what "now" is measured against.
+type RotationSlot struct {
+	Index     int
+	PhaseID   uint
+	PhaseName string
+	Match     int
+	State     MatchState
+	Started   bool
+}
+
+// TeamRotationSlots lists a team's competitive placements in rotation
+// order: phases in phaseSequence order with Exhibition phases left out
+// (the candidate phase has no GamePhase row, so it never appears), and
+// match order within a phase.  It is the same numbering driverOffsets
+// and the assigner use, so an index taken from here lands on the match
+// the operator picked.
+func (m *Module) TeamRotationSlots(ctx context.Context, teamID uint) ([]RotationSlot, error) {
+	phases, err := gorm.G[GamePhase](m.db.DB).Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seq, err := m.phaseSequence(ctx, phases)
+	if err != nil {
+		return nil, err
+	}
+	pos := make(map[uint]int, len(seq))
+	names := make(map[uint]string, len(seq))
+	ids := make([]uint, 0, len(seq))
+	for _, p := range seq {
+		if p.Role == RoleExhibition {
+			continue
+		}
+		pos[p.ID] = len(ids)
+		names[p.ID] = p.Name
+		ids = append(ids, p.ID)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	placements, err := gorm.G[MatchPlacement](m.db.DB).
+		Where("team_id = ? AND phase_id IN ?", teamID, ids).
+		Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(placements, func(i, j int) bool {
+		a, b := placements[i], placements[j]
+		if pos[a.PhaseID] != pos[b.PhaseID] {
+			return pos[a.PhaseID] < pos[b.PhaseID]
+		}
+		return a.Match < b.Match
+	})
+	out := make([]RotationSlot, 0, len(placements))
+	for i, p := range placements {
+		out = append(out, RotationSlot{
+			Index:     i,
+			PhaseID:   p.PhaseID,
+			PhaseName: names[p.PhaseID],
+			Match:     p.Match,
+			State:     p.State,
+			Started:   p.State != MatchStateScheduled && p.State != MatchStateQueued,
+		})
+	}
+	return out, nil
+}
+
+// RotationNow is the rotation index a roster change made "now" takes
+// effect from: the team's first match that has not started yet, or
+// just past its last scheduled match when every one has (the change
+// then applies from the first match of a phase not yet scheduled).
+func RotationNow(slots []RotationSlot) int {
+	for _, s := range slots {
+		if !s.Started {
+			return s.Index
+		}
+	}
+	return len(slots)
 }

@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gizmo-platform/gameday/modules"
+	"github.com/gizmo-platform/gameday/modules/game"
 	"github.com/gizmo-platform/gameday/modules/team"
 )
 
@@ -49,7 +50,11 @@ const (
 )
 
 // TeamDriver is one driver on a team's roster.  Number is the driver's
-// place in the rotation (1..N, kept contiguous by every editor path).
+// wristband number: it is permanent, so no edit ever renumbers a
+// driver, and Add never reuses a number.  The rotation steps through
+// the active drivers in number order; an Inactive driver keeps their
+// row and number and is skipped from the match the deactivation takes
+// effect from (see rotation.go).
 // Name is optional and stored blank when not supplied: the "Driver #N"
 // fallback is computed at display time, never stored, so it always
 // follows the number.
@@ -58,6 +63,8 @@ type TeamDriver struct {
 	TeamID uint `gorm:"uniqueIndex:idx_best_team_driver,composite"`
 	Number int  `gorm:"uniqueIndex:idx_best_team_driver,composite"`
 	Name   string
+
+	Inactive bool
 }
 
 func (TeamDriver) TableName() string {
@@ -92,9 +99,10 @@ type driverRoster struct {
 	m *Module
 }
 
-// TeamDrivers implements modules.DriverRoster: every team's drivers in
-// rotation (roster number) order, the default roster for a team whose
-// roster was never edited.
+// TeamDrivers implements modules.DriverRoster: every team's active
+// drivers in rotation (number) order, the default roster for a team
+// whose roster was never edited.  Inactive drivers are left out: this
+// is the live rotation.
 func (r driverRoster) TeamDrivers(ctx context.Context) (map[uint][]modules.Driver, error) {
 	if r.m == nil || r.m.db == nil {
 		return nil, nil
@@ -119,6 +127,9 @@ func (r driverRoster) TeamDrivers(ctx context.Context) (map[uint][]modules.Drive
 
 	out := make(map[uint][]modules.Driver)
 	for _, d := range rows {
+		if d.Inactive {
+			continue
+		}
 		name := strings.TrimSpace(d.Name)
 		out[d.TeamID] = append(out[d.TeamID], modules.Driver{
 			Number: d.Number,
@@ -160,36 +171,16 @@ func storedRoster(ctx context.Context, tx *gorm.DB, teamID uint) ([]TeamDriver, 
 	return ds, nil
 }
 
-// setDriverCount makes a team's roster exactly drivers 1..n: numbers
-// above n are deleted and missing numbers are created with a blank
-// name, so named drivers that survive keep their names.  n is clamped
-// to minDrivers..maxDrivers.
+// setDriverCount makes a team's roster exactly drivers 1..n (clamped
+// to minDrivers..maxDrivers), effective now: numbers above n are
+// deleted, missing ones created unnamed, surviving names kept, and the
+// rotation anchored so it carries on from the driver who was due.
 func (m *Module) setDriverCount(ctx context.Context, teamID uint, n int) error {
-	n = clampDriverCount(n)
-	return m.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.WithContext(ctx).
-			Where("team_id = ? AND number > ?", teamID, n).
-			Delete(&TeamDriver{}).Error; err != nil {
-			return err
-		}
-		var existing []TeamDriver
-		if err := tx.WithContext(ctx).Where("team_id = ?", teamID).Find(&existing).Error; err != nil {
-			return err
-		}
-		have := make(map[int]bool, len(existing))
-		for _, d := range existing {
-			have[d.Number] = true
-		}
-		for k := 1; k <= n; k++ {
-			if have[k] {
-				continue
-			}
-			if err := tx.WithContext(ctx).Create(&TeamDriver{TeamID: teamID, Number: k}).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	now, err := m.rotationNow(ctx, teamID)
+	if err != nil {
+		return err
+	}
+	return m.editRoster(ctx, teamID, now, countEdit(ctx, teamID, n))
 }
 
 func clampDriverCount(n int) int {
@@ -222,7 +213,11 @@ type driverListRow struct {
 func (r driverListRow) Names() string {
 	names := make([]string, 0, len(r.Drivers))
 	for _, d := range r.Drivers {
-		names = append(names, d.DisplayName())
+		n := d.DisplayName()
+		if d.Inactive {
+			n += " (inactive)"
+		}
+		names = append(names, n)
 	}
 	return strings.Join(names, ", ")
 }
@@ -315,19 +310,39 @@ func (m *Module) uiViewDriversTeam(w http.ResponseWriter, r *http.Request) {
 		m.internalError(w, r, err)
 		return
 	}
-	drivers, err := m.teamDrivers(r.Context(), t.ID)
+	ctx := r.Context()
+	drivers, err := m.teamDrivers(ctx, t.ID)
+	if err != nil {
+		m.internalError(w, r, err)
+		return
+	}
+	slots, err := m.rotationSlots(ctx, t.ID)
+	if err != nil {
+		m.internalError(w, r, err)
+		return
+	}
+	nextUp, err := m.nextUp(ctx, t.ID, slots)
 	if err != nil {
 		m.internalError(w, r, err)
 		return
 	}
 	m.ws.DoTemplate(w, r, "views/best/drivers_team.p2", pongo2.Context{
-		"team":       t,
-		"drivers":    drivers,
-		"maxDrivers": maxDrivers,
-		"canAdd":     len(drivers) < maxDrivers,
-		"canRemove":  len(drivers) > minDrivers,
-		"saved":      r.URL.Query().Get("saved") != "",
-		"backList":   path.Join(m.basePath, "drivers"),
+		"dropOptions":   effectiveOptions(slots),
+		"activeDrivers": activeOf(drivers),
+		"inactive":      inactiveOf(drivers),
+		"canDeactivate": len(activeOf(drivers)) > minDrivers,
+		"deactivated":   r.URL.Query().Get("deactivated"),
+		"reactivated":   r.URL.Query().Get("reactivated"),
+		"changedFrom":   r.URL.Query().Get("from"),
+		"nextUp":        nextUp,
+		"nextUpAt":      slotLabel(slots, game.RotationNow(slots)),
+		"team":          t,
+		"drivers":       drivers,
+		"maxDrivers":    maxDrivers,
+		"canAdd":        len(drivers) < maxDrivers,
+		"canRemove":     len(drivers) > minDrivers,
+		"saved":         r.URL.Query().Get("saved") != "",
+		"backList":      path.Join(m.basePath, "drivers"),
 	})
 }
 
@@ -348,6 +363,15 @@ func (m *Module) uiViewDriversTeamSubmit(w http.ResponseWriter, r *http.Request)
 		m.internalError(w, r, err)
 		return
 	}
+
+	// Add and remove change the roster size, so they take effect now
+	// and are anchored (see rotation.go).
+	slots, err := m.rotationSlots(ctx, t.ID)
+	if err != nil {
+		m.internalError(w, r, err)
+		return
+	}
+	now := game.RotationNow(slots)
 
 	err = m.db.Transaction(func(tx *gorm.DB) error {
 		drivers, err := storedRoster(ctx, tx, t.ID)
@@ -372,27 +396,42 @@ func (m *Module) uiViewDriversTeamSubmit(w http.ResponseWriter, r *http.Request)
 
 		switch r.PostForm.Get("action") {
 		case "add":
-			if len(drivers) >= maxDrivers {
-				return fmt.Errorf("a team can have at most %d drivers", maxDrivers)
-			}
-			next := 1
-			if len(drivers) > 0 {
-				next = drivers[len(drivers)-1].Number + 1
-			}
-			return tx.WithContext(ctx).Create(&TeamDriver{TeamID: t.ID, Number: next}).Error
+			return editRosterTx(ctx, tx, t.ID, now, addEdit(ctx, t.ID))
 		case "remove":
-			if len(drivers) <= minDrivers {
-				return fmt.Errorf("a team must have at least %d driver", minDrivers)
-			}
-			return tx.WithContext(ctx).Delete(&TeamDriver{}, drivers[len(drivers)-1].ID).Error
+			return editRosterTx(ctx, tx, t.ID, now, removeLastEdit(ctx))
 		}
 		return nil
 	})
 	if err != nil {
-		m.internalError(w, r, err)
+		m.internalError(w, r, explainEdit(err, slots))
 		return
 	}
 
 	target := path.Join(m.basePath, "drivers", strconv.FormatUint(uint64(t.ID), 10))
 	http.Redirect(w, r, target+"?saved=1", http.StatusSeeOther)
+}
+
+// nextUp is the driver due at the team's next unplayed match, for the
+// roster page to confirm what a change will act on.
+func (m *Module) nextUp(ctx context.Context, teamID uint, slots []game.RotationSlot) (*modules.Driver, error) {
+	roster := driverRoster{m: m}
+	rosters, err := roster.TeamDrivers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	anchors, err := roster.RotationAnchors(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return modules.DriverAt(game.RotationNow(slots), rosters[teamID], anchors[teamID]), nil
+}
+
+func inactiveOf(rows []TeamDriver) []TeamDriver {
+	var out []TeamDriver
+	for _, d := range rows {
+		if d.Inactive {
+			out = append(out, d)
+		}
+	}
+	return out
 }

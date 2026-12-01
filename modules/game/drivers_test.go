@@ -18,11 +18,16 @@ import (
 // with optional names by roster number.
 type stubRoster struct {
 	rosters map[uint][]modules.Driver
+	anchors map[uint][]modules.RotationAnchor
 	err     error
 }
 
 func (s stubRoster) TeamDrivers(context.Context) (map[uint][]modules.Driver, error) {
 	return s.rosters, s.err
+}
+
+func (s stubRoster) RotationAnchors(context.Context) (map[uint][]modules.RotationAnchor, error) {
+	return s.anchors, nil
 }
 
 // rosterOf builds a roster of n drivers; names maps a roster number to
@@ -63,28 +68,6 @@ func createPlacements(t *testing.T, d *db.DB, phaseID, teamID uint, state MatchS
 		p := MatchPlacement{PhaseID: phaseID, TeamID: teamID, Match: match, FieldID: 1, State: state}
 		if err := d.Create(&p).Error; err != nil {
 			t.Fatalf("create placement: %v", err)
-		}
-	}
-}
-
-func TestDriverIndex(t *testing.T) {
-	for _, tc := range []struct {
-		count, offset, k, want int
-	}{
-		{0, 0, 0, -1},
-		{0, 5, 2, -1},
-		{3, 0, 0, 0},
-		{3, 0, 2, 2},
-		{3, 0, 3, 0}, // wraps back to the first driver
-		{3, 2, 0, 2}, // carries on from the earlier phases
-		{3, 2, 1, 0},
-		{1, 7, 4, 0},
-		{4, 5, 6, 3},
-		{3, -1, 0, -1},
-		{3, 0, -1, -1},
-	} {
-		if got := driverIndex(tc.count, tc.offset, tc.k); got != tc.want {
-			t.Errorf("driverIndex(%d, %d, %d) = %d, want %d", tc.count, tc.offset, tc.k, got, tc.want)
 		}
 	}
 }
@@ -295,4 +278,64 @@ func TestQueuePlateDrivers(t *testing.T) {
 
 	_, page, _ := routerReq(t, m, nil, http.MethodGet, "/ui/mod/game/plates/queue/1", "")
 	assertContains(t, page, `<div class="queue-team-driver">Driver #2</div>`, `<div class="queue-team-driver">Sam</div>`)
+}
+
+// TestTeamRotationSlots verifies the rotation numbering: phases in
+// sequence order without Exhibition or the candidate phase, matches in
+// order, Started for anything past Queued, and "now" on the first match
+// not yet started.
+func TestTeamRotationSlots(t *testing.T) {
+	m, d := newTestModule(t)
+	teams := seedTeams(t, d, 1)
+	a := teams[0].ID
+
+	practice := createRolePhase(t, d, "practice", RoleExhibition)
+	seeding := createRolePhase(t, d, "seeding", RoleSeeding)
+	createPlacements(t, d, practice.ID, a, MatchStateComplete, 1)
+	createPlacements(t, d, CandidatePhase, a, MatchStateScheduled, 1)
+	createPlacements(t, d, seeding.ID, a, MatchStateComplete, 3)
+	createPlacements(t, d, seeding.ID, a, MatchStateScorable, 5)
+	createPlacements(t, d, seeding.ID, a, MatchStateQueued, 8)
+	createPlacements(t, d, seeding.ID, a, MatchStateScheduled, 9)
+
+	slots, err := m.TeamRotationSlots(context.Background(), a)
+	if err != nil {
+		t.Fatalf("TeamRotationSlots: %v", err)
+	}
+	var got []string
+	for _, s := range slots {
+		got = append(got, fmt.Sprintf("%d:%s%d:%v", s.Index, s.PhaseName, s.Match, s.Started))
+	}
+	want := "0:seeding3:true 1:seeding5:true 2:seeding8:false 3:seeding9:false"
+	if strings.Join(got, " ") != want {
+		t.Errorf("slots = %v, want %s", got, want)
+	}
+	if now := RotationNow(slots); now != 2 {
+		t.Errorf("RotationNow = %d, want 2 (the queued match)", now)
+	}
+	if now := RotationNow(slots[:2]); now != 2 {
+		t.Errorf("RotationNow with everything started = %d, want 2 (just past the end)", now)
+	}
+}
+
+// TestDriverAssignerAnchors verifies the printouts follow the rotation
+// anchors: the sheets name the driver of each epoch.
+func TestDriverAssignerAnchors(t *testing.T) {
+	m, phase, teams := teamScheduleFixture(t, false, MatchStateScheduled)
+	// Team 2 plays matches 1 and 2 (rotation indexes 0 and 1).  Its
+	// first match was driven from a three-driver roster; from index 1
+	// a two-driver roster takes over, starting on its second driver.
+	withDriverRoster(t, stubRoster{
+		rosters: map[uint][]modules.Driver{teams[1].ID: rosterOf(2, map[int]string{2: "Cy"})},
+		anchors: map[uint][]modules.RotationAnchor{teams[1].ID: {
+			{FromIndex: 0, Start: 2, Drivers: rosterOf(3, nil)},
+			{FromIndex: 1, Start: 1, Drivers: rosterOf(2, nil)},
+		}},
+	})
+	_, body, _ := routerReq(t, m, nil, http.MethodGet, fmt.Sprintf("/ui/mod/game/schedule/phases/%d/teams", phase.ID), "")
+	segs := blockSegments(t, body)
+	assertContains(t, segs[2],
+		`<td class="schedule-team-meta schedule-team-driver">#3</td>`,
+		`<td class="schedule-team-meta schedule-team-driver">#2 Cy</td>`,
+	)
 }
