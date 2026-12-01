@@ -372,3 +372,45 @@ func TestRemoveKeepsOneDriver(t *testing.T) {
 		t.Errorf("%d drivers stored after removing the last one, want 1", n)
 	}
 }
+
+// TestDriversBetaOff verifies driver rosters stay out of the way unless
+// EnvDrivers turns them on: no provider for the game module, no nav
+// child, and no roster routes.
+func TestDriversBetaOff(t *testing.T) {
+	m, d := newTestModuleDrivers(t, false)
+	tm := teamByNumber(t, d)
+
+	if _, ok := modules.GetDriverRoster(); ok {
+		t.Error("a disabled module registered a driver roster")
+	}
+	for _, e := range m.NavList("/ui/mod/best") {
+		for _, c := range e.Children {
+			if c.Text == "Drivers" {
+				t.Error("Drivers nav child shown with the beta off")
+			}
+		}
+	}
+	admin := grantContext(PermissionAdmin)
+	for _, p := range []string{"/drivers", teamPath(tm.ID)} {
+		if w := serve(t, m, admin, http.MethodGet, p, nil); w.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d with the beta off, want 404", p, w.Code)
+		}
+	}
+	if w := serve(t, m, admin, http.MethodGet, "/scores", nil); w.Code != http.StatusOK {
+		t.Errorf("scores page = %d with the drivers beta off, want 200", w.Code)
+	}
+}
+
+// TestDriversEnabledParsing verifies only a true boolean turns the beta
+// on and anything else, including a typo, leaves it off.
+func TestDriversEnabledParsing(t *testing.T) {
+	for v, want := range map[string]bool{
+		"": false, "0": false, "false": false, "nope": false,
+		"1": true, "true": true, " TRUE ": true,
+	} {
+		t.Setenv(EnvDrivers, v)
+		if got := driversEnabled(); got != want {
+			t.Errorf("%s=%q: enabled = %v, want %v", EnvDrivers, v, got, want)
+		}
+	}
+}

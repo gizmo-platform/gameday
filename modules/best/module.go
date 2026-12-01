@@ -5,7 +5,11 @@ import (
 	"embed"
 	"errors"
 	"io/fs"
+	"log/slog"
+	"os"
 	"path"
+	"strconv"
+	"strings"
 
 	"github.com/flosch/pongo2/v6"
 	"github.com/go-chi/chi/v5"
@@ -44,6 +48,26 @@ const (
 	ParticipationRoleInnovationLeague team.ParticipationRole = "InnovationLeague"
 )
 
+// EnvDrivers turns on driver rosters, a beta feature: the roster
+// pages, the rotation provider and with it every driver shown on a
+// schedule or plate.  Off unless set to a true value ("1", "true", ...).
+const EnvDrivers = "GAMEDAY_BEST_DRIVERS"
+
+// driversEnabled reads EnvDrivers.  Anything that is not a recognised
+// boolean leaves the feature off, with a warning so a typo is visible.
+func driversEnabled() bool {
+	v := strings.TrimSpace(os.Getenv(EnvDrivers))
+	if v == "" {
+		return false
+	}
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		slog.Warn("Unrecognised value, driver rosters stay disabled", "var", EnvDrivers, "value", v)
+		return false
+	}
+	return on
+}
+
 //go:embed ui/*
 var efs embed.FS
 
@@ -64,6 +88,9 @@ type Module struct {
 	gm GameModule
 	rs RotationSource
 
+	// drivers is whether the driver roster beta is on (EnvDrivers).
+	drivers bool
+
 	basePath string
 }
 
@@ -72,6 +99,8 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 		r:  chi.NewRouter(),
 		db: db,
 		ws: ws,
+
+		drivers: driversEnabled(),
 	}
 
 	if gm, ok := deps["game"].(GameModule); ok {
@@ -94,9 +123,15 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 	unifiedTieBreaker = nb.TieBreaker
 	registerTieBreaker()
 	// Only a module with a database can serve rosters; lint builds the
-	// module with nil arguments just to register its names.
+	// module with nil arguments just to register its names.  With the
+	// beta off, clearing the registry is what removes drivers from the
+	// game module's sheets, grid and plates.
 	if db != nil {
-		modules.RegisterDriverRoster(driverRoster{m: m})
+		if m.drivers {
+			modules.RegisterDriverRoster(driverRoster{m: m})
+		} else {
+			modules.RegisterDriverRoster(nil)
+		}
 	}
 
 	pAdmin := web.Permission{Module: ModuleName, Grant: PermissionAdmin}
@@ -104,15 +139,11 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 
 	// The driver rosters sit outside the admin group below, whose
 	// RequirePermission(pAdmin) would otherwise turn away check-in
-	// staff holding only BEST:DRIVERS.
-	m.r.Route("/drivers", func(r chi.Router) {
-		r.Get("/", m.ws.GuardRoute(pDrivers, m.uiViewDrivers))
-		r.Get("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeam))
-		r.Post("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeamSubmit))
-		r.Post("/{team_id}/count", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetCount))
-		r.Post("/{team_id}/deactivate", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetActive(false)))
-		r.Post("/{team_id}/reactivate", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetActive(true)))
-	})
+	// staff holding only BEST:DRIVERS.  With the beta off they are not
+	// mounted at all.
+	if m.drivers {
+		m.mountDrivers(pDrivers)
+	}
 
 	m.r.Route("/", func(r chi.Router) {
 		r.Use(m.ws.RequirePermission(pAdmin))
@@ -128,6 +159,17 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 	})
 
 	return m
+}
+
+func (m *Module) mountDrivers(pDrivers web.Permission) {
+	m.r.Route("/drivers", func(r chi.Router) {
+		r.Get("/", m.ws.GuardRoute(pDrivers, m.uiViewDrivers))
+		r.Get("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeam))
+		r.Post("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeamSubmit))
+		r.Post("/{team_id}/count", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetCount))
+		r.Post("/{team_id}/deactivate", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetActive(false)))
+		r.Post("/{team_id}/reactivate", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetActive(true)))
+	})
 }
 
 func (m *Module) Router() chi.Router {
@@ -181,24 +223,25 @@ func (m *Module) TemplateLoader() pongo2.TemplateLoader {
 func (m *Module) NavList(prefix string) []web.NavElement {
 	m.basePath = prefix
 
-	return []web.NavElement{{
-		Text: "BEST",
-		Children: []web.NavChild{{
-			Text:       "Scores",
-			Target:     path.Join(prefix, "/scores"),
-			Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
-		}, {
-			Text:       "Awards",
-			Target:     path.Join(prefix, "/awards"),
-			Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
-		}, {
-			Text:       "Bulk Import",
-			Target:     path.Join(prefix, "/scores/import"),
-			Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
-		}, {
+	children := []web.NavChild{{
+		Text:       "Scores",
+		Target:     path.Join(prefix, "/scores"),
+		Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
+	}, {
+		Text:       "Awards",
+		Target:     path.Join(prefix, "/awards"),
+		Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
+	}, {
+		Text:       "Bulk Import",
+		Target:     path.Join(prefix, "/scores/import"),
+		Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
+	}}
+	if m.drivers {
+		children = append(children, web.NavChild{
 			Text:       "Drivers",
 			Target:     path.Join(prefix, "/drivers"),
 			Permission: web.Permission{Module: ModuleName, Grant: PermissionDrivers},
-		}},
-	}}
+		})
+	}
+	return []web.NavElement{{Text: "BEST", Children: children}}
 }

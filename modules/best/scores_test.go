@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -23,8 +24,17 @@ import (
 	"github.com/gizmo-platform/gameday/pkg/web"
 )
 
+// newTestModule builds the module with the driver roster beta on, which
+// the roster and rotation tests need and nothing else minds.
 func newTestModule(t *testing.T) (*Module, *db.DB) {
 	t.Helper()
+	return newTestModuleDrivers(t, true)
+}
+
+func newTestModuleDrivers(t *testing.T, drivers bool) (*Module, *db.DB) {
+	t.Helper()
+
+	t.Setenv(EnvDrivers, strconv.FormatBool(drivers))
 
 	t.Setenv("GAMEDAY_DB", filepath.Join(t.TempDir(), "test.db"))
 
