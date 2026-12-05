@@ -1,0 +1,90 @@
+{% extends "../../base.p2" %}
+
+{% block title %}Import Driver Rosters{% endblock %}
+
+{% block content %}
+  <div class="box">
+    <div class="content">
+      <h2>Import Driver Rosters</h2>
+      <p>
+        Load an XLSX workbook with one sheet per team: team number in B7, a
+        <em>Driver Number, Last Name, First Name</em> header in row 10 and drivers below it.
+        Only first names and last initials are kept. You can review the result before anything is saved.
+      </p>
+    </div>
+
+    {% if error %}
+      <div class="notification is-danger">{{ error }}</div>
+    {% endif %}
+
+    {% if applied %}
+      <div class="notification is-success is-light">Imported {{ done|length }} team roster{{ done|length|pluralize }}.</div>
+      {% if failed %}
+        <div class="notification is-danger">
+          <p class="has-text-weight-bold">Not imported:</p>
+          <ul>
+            {% for r in failed %}<li>Team {{ r.TeamNumber }}: {{ r.Error }}</li>{% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    {% endif %}
+
+    {% if preview %}
+      {% if skipped %}
+        <div class="notification is-danger">
+          <p class="has-text-weight-bold">These sheets will be skipped:</p>
+          <ul>
+            {% for r in skipped %}<li>{{ r.Sheet }}: {{ r.Error }}</li>{% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+      {% for r in ready %}
+        {% for w in r.Warnings %}
+          <div class="notification is-warning">Team {{ r.TeamNumber }} ({{ r.Team.Name }}): {{ w }}.</div>
+        {% endfor %}
+      {% endfor %}
+
+      {% if ready %}
+        <form method="post" action="{{ importPath }}/apply">
+          <table class="table is-fullwidth">
+            <thead>
+              <tr><th>Team</th><th>Name</th><th>Drivers</th></tr>
+            </thead>
+            <tbody>
+              {% for r in ready %}
+                <tr>
+                  <td>{{ r.TeamNumber }}<input type="hidden" name="team" value="{{ r.TeamNumber }}"></td>
+                  <td>{{ r.Team.Name }}</td>
+                  <td>
+                    {% for d in r.Drivers %}
+                      <span class="tag">#{{ d.Number }} {{ d.DisplayName }}</span>
+                      <input type="hidden" name="name_{{ r.TeamNumber }}" value="{{ d.Name }}">
+                    {% endfor %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <p class="mb-3">Importing replaces the names and driver count of the teams listed. Other teams are not changed.</p>
+          <button class="button is-primary" type="submit">Import {{ ready|length }} team{{ ready|length|pluralize }}</button>
+        </form>
+        <hr>
+      {% else %}
+        <p class="mb-4">Nothing in this workbook can be imported.</p>
+      {% endif %}
+    {% endif %}
+
+    <form method="post" action="{{ importPath }}" enctype="multipart/form-data">
+      <div class="field">
+        <label class="label" for="roster_file">Roster workbook (.xlsx)</label>
+        <div class="control">
+          <input class="input" type="file" id="roster_file" name="roster_file" accept=".xlsx" required>
+        </div>
+      </div>
+      <div class="buttons">
+        <button class="button is-link" type="submit">Preview</button>
+        <a class="button" href="{{ backList }}">Back to Rosters</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

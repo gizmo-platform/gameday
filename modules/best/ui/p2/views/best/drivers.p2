@@ -13,6 +13,8 @@
       </p>
     </div>
 
+    <p class="mb-4"><a class="button" href="{{ basePath }}/import">Import XLSX</a></p>
+
     <table class="table is-fullwidth">
       <thead>
         <tr>

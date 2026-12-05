@@ -164,6 +164,10 @@ func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 func (m *Module) mountDrivers(pDrivers web.Permission) {
 	m.r.Route("/drivers", func(r chi.Router) {
 		r.Get("/", m.ws.GuardRoute(pDrivers, m.uiViewDrivers))
+		// Temporary 2026 XLSX importer, see xlsx_import.go.
+		r.Get("/import", m.ws.GuardRoute(pDrivers, m.uiViewDriversImport))
+		r.Post("/import", m.ws.GuardRoute(pDrivers, m.uiViewDriversImportPreview))
+		r.Post("/import/apply", m.ws.GuardRoute(pDrivers, m.uiViewDriversImportApply))
 		r.Get("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeam))
 		r.Post("/{team_id}", m.ws.GuardRoute(pDrivers, m.uiViewDriversTeamSubmit))
 		r.Post("/{team_id}/count", m.ws.GuardRoute(pDrivers, m.uiViewDriversSetCount))
