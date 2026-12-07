@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -208,15 +209,23 @@ func (m *Module) uiViewFieldList(w http.ResponseWriter, r *http.Request) {
 func (m *Module) uiViewFieldForm(w http.ResponseWriter, r *http.Request) {
 	fID := m.ws.StrToUint(chi.URLParam(r, "id"))
 
-	fieldList, err := m.ListFields(r.Context(), Field{ID: fID})
+	// No ID means the add form: a blank field.  The lookup must be skipped
+	// rather than run with a zero ID, because GORM drops a zero-value
+	// struct condition and would return every field (the seeded "Field 1"
+	// first), prefilling the form with it.
 	field := Field{}
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		slog.Error("Error loading fields", "error", err)
-		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
-		return
-	}
-	if len(fieldList) > 0 {
-		field = fieldList[0]
+	if fID != 0 {
+		found, err := gorm.G[Field](m.db.DB).Preload("Divisions", nil).Where("id = ?", fID).Find(r.Context())
+		if err != nil {
+			slog.Error("Error loading fields", "error", err)
+			m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
+			return
+		}
+		if len(found) == 0 {
+			m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": fmt.Errorf("field %d does not exist", fID)})
+			return
+		}
+		field = found[0]
 	}
 
 	divisions, err := gorm.G[team.Division](m.db.DB).Order("id ASC").Find(r.Context())
