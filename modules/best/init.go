@@ -11,7 +11,7 @@ import (
 func init() {
 	modules.Register(modules.ModuleInfo{
 		Name:         "best",
-		Scopes:       []string{"onsite"},
+		Scopes:       []string{"onsite", "cloud"},
 		Dependencies: []string{"game"},
 		Required:     false,
 		Factory: func(scope string, db *db.DB, server *web.Server, deps modules.ModuleDeps) modules.Web {

@@ -92,15 +92,29 @@ type Module struct {
 	drivers bool
 
 	basePath string
+
+	// cloud is whether this instance was built for the cloud scope,
+	// where the module serves nothing yet (see New).
+	cloud bool
 }
 
-func New(_ string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
+// New builds the module.  In the cloud scope it is deliberately inert: no
+// routes, nav, permissions, tables, advancement filter, tie-breaker or
+// driver roster provider, so loading it there changes nothing until the
+// cloud scope is built out.  Its init()-registered vocabularies (roles and
+// static divisions) do not depend on New and are unaffected.
+func New(scope string, db *db.DB, ws *web.Server, deps modules.ModuleDeps) *Module {
 	m := &Module{
 		r:  chi.NewRouter(),
 		db: db,
 		ws: ws,
 
 		drivers: driversEnabled(),
+		cloud:   scope == "cloud",
+	}
+	if m.cloud {
+		m.drivers = false
+		return m
 	}
 
 	if gm, ok := deps["game"].(GameModule); ok {
@@ -181,6 +195,9 @@ func (m *Module) Router() chi.Router {
 }
 
 func (m *Module) Migrate() error {
+	if m.cloud {
+		return nil
+	}
 	if err := m.db.AutoMigrate(
 		ScoreType{},
 		TeamScoreValue{},
@@ -226,6 +243,9 @@ func (m *Module) TemplateLoader() pongo2.TemplateLoader {
 
 func (m *Module) NavList(prefix string) []web.NavElement {
 	m.basePath = prefix
+	if m.cloud {
+		return nil
+	}
 
 	children := []web.NavChild{{
 		Text:       "Scores",

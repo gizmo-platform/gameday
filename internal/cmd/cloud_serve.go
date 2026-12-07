@@ -19,9 +19,9 @@ import (
 	"github.com/gizmo-platform/gameday/pkg/web"
 
 	_ "github.com/gizmo-platform/gameday/modules/contest"
-	// BEST never loads in the cloud scope, but it is linked so its
-	// init()-registered participation roles are part of the cloud
-	// roster's role vocabulary.
+	// BEST is linked so its init()-registered participation roles and
+	// static divisions are part of the cloud's vocabulary.  Its module is
+	// optional and inert in this scope (see best.New).
 	_ "github.com/gizmo-platform/gameday/modules/best"
 	_ "github.com/gizmo-platform/gameday/modules/game"
 	_ "github.com/gizmo-platform/gameday/modules/team"
