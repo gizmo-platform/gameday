@@ -217,10 +217,12 @@ func (m *Module) Migrate() error {
 	// Advance the auto-increment sequence so dynamic divisions start at 100.
 	// SQLite tracks the sequence in the rowid, so an explicit-ID insert
 	// advances it; Postgres sequences are not advanced by explicit-ID
-	// inserts, so setval is used instead.
+	// inserts, so setval is used instead.  It must never move the sequence
+	// backwards: this runs on every boot, and rewinding to 100 would hand
+	// out IDs of existing dynamic divisions again.
 	switch m.db.Dialector.Name() {
 	case "postgres":
-		if err := m.db.Exec("SELECT setval(pg_get_serial_sequence('divisions', 'id'), ?, true)", DynamicDivisionStartID).Error; err != nil {
+		if err := m.db.Exec("SELECT setval(pg_get_serial_sequence('divisions', 'id'), GREATEST(?::bigint, COALESCE((SELECT MAX(id) FROM divisions), 0)), true)", DynamicDivisionStartID).Error; err != nil {
 			return err
 		}
 	default:
@@ -705,7 +707,15 @@ func (m *Module) uiViewUpsertDivision(w http.ResponseWriter, r *http.Request) {
 		Name: r.FormValue("division_name"),
 	}
 
-	if err := db.InsertOrUpdate[Division](r.Context(), m.db.DB, &d); err != nil {
+	// A new division must never upsert: an ID collision would silently
+	// overwrite the existing row instead of failing.
+	var err error
+	if d.ID == 0 {
+		err = m.db.Create(&d).Error
+	} else {
+		err = db.InsertOrUpdate[Division](r.Context(), m.db.DB, &d)
+	}
+	if err != nil {
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})
 		return
 	}
