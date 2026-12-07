@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/csv"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -157,6 +158,67 @@ func (m *Module) RegisterDivision(div Division) {
 	m.staticDivisions = append(m.staticDivisions, div)
 }
 
+// registeredDivisions is the process-wide registry of static divisions
+// that other packages contribute from init(), mirroring the participation
+// role registry.  Every module instance seeds them, so a package linked
+// into both entrypoints (BEST is) guarantees its divisions in both scopes
+// whether or not the module itself is loaded.
+var registeredDivisions []Division
+
+// RegisterStaticDivision adds a division that must always exist under a
+// fixed ID.  Call it from init().  Panics when the ID is not below
+// DynamicDivisionStartID or the ID or name is already registered: static
+// divisions are a fixed vocabulary, so a collision is always a bug.
+func RegisterStaticDivision(div Division) {
+	if div.ID == 0 || div.ID >= DynamicDivisionStartID {
+		panic(fmt.Sprintf("static division %q needs an ID in 1..%d, got %d", div.Name, DynamicDivisionStartID-1, div.ID))
+	}
+	if div.Name == "" {
+		panic("static division must have a name")
+	}
+	for _, d := range registeredDivisions {
+		if d.ID == div.ID || d.Name == div.Name {
+			panic(fmt.Sprintf("static division %q (ID %d) collides with %q (ID %d)", div.Name, div.ID, d.Name, d.ID))
+		}
+	}
+	registeredDivisions = append(registeredDivisions, div)
+}
+
+// adoptDivision gives the existing division called name the fixed ID id,
+// re-pointing everything that references it.  Divisions that predate a
+// static registration were created dynamically (ID >= 100), so without
+// this the seed would collide with them on the unique name.  The row is
+// replaced rather than updated in place because a primary key cannot be
+// changed under Postgres' foreign keys; the old row is renamed out of the
+// way first so both can exist while references move.
+func (m *Module) adoptDivision(old Division, want Division) error {
+	if old.ID == want.ID {
+		return nil
+	}
+	return m.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Division{}).Where("id = ?", old.ID).Update("name", fmt.Sprintf("%s (moving %d)", old.Name, old.ID)).Error; err != nil {
+			return err
+		}
+		want.Static = true
+		if err := tx.Create(&want).Error; err != nil {
+			return err
+		}
+		for _, ref := range []struct{ table, col string }{
+			{"teams", "division_id"},
+			{"pack_group_members", "division_id"},
+			{"field_divisions", "division_id"},
+		} {
+			if !tx.Migrator().HasTable(ref.table) {
+				continue
+			}
+			if err := tx.Exec("UPDATE "+ref.table+" SET "+ref.col+" = ? WHERE "+ref.col+" = ?", want.ID, old.ID).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Delete(&Division{}, old.ID).Error
+	})
+}
+
 func (m *Module) Migrate() error {
 	// Auto-migrate Division first
 	if err := m.db.AutoMigrate(Division{}); err != nil {
@@ -170,15 +232,32 @@ func (m *Module) Migrate() error {
 
 	// Seed all static divisions with their explicit IDs
 	seeded := make(map[uint]struct{})
-	for _, div := range m.staticDivisions {
+	static := append(append([]Division{}, registeredDivisions...), m.staticDivisions...)
+	for _, div := range static {
 		existing, err := gorm.G[Division](m.db.DB).Where(&Division{ID: div.ID}).First(context.Background())
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
+		if existing.ID != 0 && existing.Name != div.Name {
+			// Registered names are the contract (they travel on the cloud
+			// roster); an unrelated division holding the ID needs a human.
+			return fmt.Errorf("static division %q needs ID %d, which division %q holds", div.Name, div.ID, existing.Name)
+		}
 		if existing.ID == 0 {
-			div.Static = true
-			if err := m.db.Create(&div).Error; err != nil {
+			byName, err := gorm.G[Division](m.db.DB).Where(&Division{Name: div.Name}).First(context.Background())
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			if byName.ID != 0 {
+				// Created dynamically before it was registered.
+				if err := m.adoptDivision(byName, div); err != nil {
+					return fmt.Errorf("moving division %q to ID %d: %w", div.Name, div.ID, err)
+				}
+			} else {
+				div.Static = true
+				if err := m.db.Create(&div).Error; err != nil {
+					return err
+				}
 			}
 		} else if !existing.Static {
 			// Mark existing record as static if it matched a registered division
@@ -705,6 +784,20 @@ func (m *Module) uiViewUpsertDivision(w http.ResponseWriter, r *http.Request) {
 	d := Division{
 		ID:   m.ws.StrToUint(chi.URLParam(r, "division_id")),
 		Name: r.FormValue("division_name"),
+	}
+
+	if d.ID != 0 {
+		// The upsert writes every column, so an edit would otherwise clear
+		// Static, and a rename would re-label every team on a built-in
+		// division (the name travels on the cloud roster).
+		cur, err := gorm.G[Division](m.db.DB).Where(&Division{ID: d.ID}).First(r.Context())
+		if err == nil && cur.Static {
+			if d.Name != cur.Name {
+				m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": errors.New("cannot rename static divisions")})
+				return
+			}
+			d.Static = true
+		}
 	}
 
 	// A new division must never upsert: an ID collision would silently

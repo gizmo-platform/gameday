@@ -28,4 +28,18 @@ func init() {
 	// scope that links this package.
 	team.RegisterParticipationRole(ParticipationRoleRookieBowl)
 	team.RegisterParticipationRole(ParticipationRoleInnovationLeague)
+
+	// BEST's contracted divisions, pinned to fixed IDs so they cannot be
+	// overwritten, renamed or deleted, and so every instance (cloud and
+	// onsite) agrees on them.  Registered here rather than from New() so
+	// they are guaranteed in the cloud scope too, where this module is
+	// linked but not yet loaded.
+	for _, d := range []team.Division{
+		{ID: 2, Name: "Collegiate"},
+		{ID: 10, Name: "UIL-L"},
+		{ID: 11, Name: "UIL-M"},
+		{ID: 12, Name: "UIL-S"},
+	} {
+		team.RegisterStaticDivision(d)
+	}
 }

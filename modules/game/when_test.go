@@ -321,10 +321,11 @@ func TestWhenStatesDivisionAware(t *testing.T) {
 			m, d := newTestModule(t)
 			ctx := context.Background()
 
-			if err := d.Create(&team.Division{Name: "A", Static: true, ID: 2}).Error; err != nil {
+			// IDs clear of the divisions the BEST package pins below 100.
+			if err := d.Create(&team.Division{Name: "A", Static: true, ID: 50}).Error; err != nil {
 				t.Fatalf("create division A: %v", err)
 			}
-			if err := d.Create(&team.Division{Name: "B", Static: true, ID: 3}).Error; err != nil {
+			if err := d.Create(&team.Division{Name: "B", Static: true, ID: 51}).Error; err != nil {
 				t.Fatalf("create division B: %v", err)
 			}
 
