@@ -141,7 +141,7 @@
       <div class="queue-match-word">MATCH</div>
       <div class="queue-match-number">{{ plate.Match }}</div>
     </div>
-    <div class="queue-context">{{ plate.Phase }} &middot; Round {{ plate.Round }}</div>
+    <div class="queue-context">{{ plate.Phase }} &middot; Round {{ plate.Round|add:1 }}</div>
     <div class="queue-fields">
 {% for group in plate.Fields %}
       <div class="queue-field">
@@ -275,7 +275,7 @@
     match.appendChild(el("queue-match-word", "MATCH"));
     match.appendChild(el("queue-match-number", String(plate.match)));
     content.appendChild(match);
-    content.appendChild(el("queue-context", (plate.phase || "") + MIDDLE + "Round " + plate.round));
+    content.appendChild(el("queue-context", (plate.phase || "") + MIDDLE + "Round " + (plate.round + 1)));
 
     var fields = el("queue-fields");
     var groups = plate.fields || [];
