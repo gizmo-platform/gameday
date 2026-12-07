@@ -228,7 +228,7 @@ func (m *Module) uiViewListPackGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	for id := range byGroup {
 		list := byGroup[id]
-		sort.Slice(list, func(i, j int) bool { return list[i].DivisionName < list[j].DivisionName })
+		sort.Slice(list, func(i, j int) bool { return list[i].DivisionID < list[j].DivisionID })
 	}
 
 	rows := make([]PackListRow, 0, len(groups))
@@ -310,7 +310,7 @@ func (m *Module) renderPackGroupForm(w http.ResponseWriter, r *http.Request, gro
 		return
 	}
 	sort.Slice(divisions, func(i, j int) bool {
-		return divisions[i].Name < divisions[j].Name
+		return divisions[i].ID < divisions[j].ID
 	})
 
 	pins := m.pinnedFieldsByDivision(r.Context())

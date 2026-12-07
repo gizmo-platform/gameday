@@ -219,7 +219,7 @@ func (m *Module) uiViewFieldForm(w http.ResponseWriter, r *http.Request) {
 		field = fieldList[0]
 	}
 
-	divisions, err := gorm.G[team.Division](m.db.DB).Find(r.Context())
+	divisions, err := gorm.G[team.Division](m.db.DB).Order("id ASC").Find(r.Context())
 	if err != nil {
 		slog.Error("Error loading divisions", "error", err)
 		m.ws.DoTemplate(w, r, "errors/internal.p2", pongo2.Context{"error": err})

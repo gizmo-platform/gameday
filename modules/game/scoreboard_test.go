@@ -126,13 +126,13 @@ func TestScoreboardDataByDivision(t *testing.T) {
 	for _, g := range resp.Groups {
 		names = append(names, g.Division)
 	}
-	if fmt.Sprint(names) != "[Junior Open]" {
-		t.Fatalf("divisions = %v, want [Junior Open] (sorted, Empty dropped)", names)
+	if fmt.Sprint(names) != "[Open Junior]" {
+		t.Fatalf("divisions = %v, want [Open Junior] (division ID order, Empty dropped)", names)
 	}
-	if got, want := groupRanks(resp.Groups[0]), wantRanks(teams, 1, 3); fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := groupRanks(resp.Groups[1]), wantRanks(teams, 1, 3); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("Junior ranks = %v, want %v", got, want)
 	}
-	if got, want := groupRanks(resp.Groups[1]), wantRanks(teams, 0, 2, 4, 5); fmt.Sprint(got) != fmt.Sprint(want) {
+	if got, want := groupRanks(resp.Groups[0]), wantRanks(teams, 0, 2, 4, 5); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("Open ranks = %v, want %v", got, want)
 	}
 

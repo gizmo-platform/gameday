@@ -124,7 +124,7 @@ func rosterOptions(rows []ContestRoster) rosterFilterOptions {
 		d.ID = id
 		opts.Divisions = append(opts.Divisions, d)
 	}
-	sort.Slice(opts.Divisions, func(i, j int) bool { return opts.Divisions[i].Name < opts.Divisions[j].Name })
+	sort.Slice(opts.Divisions, func(i, j int) bool { return opts.Divisions[i].ID < opts.Divisions[j].ID })
 	for id, r := range regs {
 		r.ID = id
 		opts.Regions = append(opts.Regions, r)

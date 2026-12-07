@@ -84,7 +84,7 @@ func (m *Module) whenDivisions(ctx context.Context, phase GamePhase) ([]string, 
 	if !phase.DivisionAware {
 		return []string{""}, nil
 	}
-	divisions, err := gorm.G[team.Division](m.db.DB).Find(ctx)
+	divisions, err := gorm.G[team.Division](m.db.DB).Order("id ASC").Find(ctx)
 	if err != nil {
 		return nil, err
 	}

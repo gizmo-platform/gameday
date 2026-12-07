@@ -115,12 +115,16 @@ func New(scope string, db *db.DB, ws *web.Server, _ modules.ModuleDeps) *Module 
 		r.Post("/divisions/{division_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewUpsertDivision))
 		r.Post("/divisions/{division_id}/delete", m.ws.GuardRoute(pAdmin, m.uiViewDeleteDivision))
 
-		r.Get("/packing", m.uiViewListPackGroups)
-		r.Get("/packing/add", m.ws.GuardRoute(pAdmin, m.uiViewAddPackGroup))
-		r.Post("/packing/add", m.ws.GuardRoute(pAdmin, m.uiViewUpsertPackGroup))
-		r.Get("/packing/{pack_group_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewEditPackGroup))
-		r.Post("/packing/{pack_group_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewUpsertPackGroup))
-		r.Post("/packing/{pack_group_id}/delete", m.ws.GuardRoute(pAdmin, m.uiViewDeletePackGroup))
+		// Packing groups steer schedule generation, which only happens
+		// onsite; the cloud never sees the plan (see Packing Groups).
+		if scope != "cloud" {
+			r.Get("/packing", m.uiViewListPackGroups)
+			r.Get("/packing/add", m.ws.GuardRoute(pAdmin, m.uiViewAddPackGroup))
+			r.Post("/packing/add", m.ws.GuardRoute(pAdmin, m.uiViewUpsertPackGroup))
+			r.Get("/packing/{pack_group_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewEditPackGroup))
+			r.Post("/packing/{pack_group_id}/edit", m.ws.GuardRoute(pAdmin, m.uiViewUpsertPackGroup))
+			r.Post("/packing/{pack_group_id}/delete", m.ws.GuardRoute(pAdmin, m.uiViewDeletePackGroup))
+		}
 
 		r.Get("/regions", m.uiViewListRegions)
 		r.Get("/regions/add", m.ws.GuardRoute(pAdmin, m.uiViewAddRegion))
@@ -345,9 +349,6 @@ func (m *Module) NavList(prefix string) []web.NavElement {
 		Text:   "Divisions",
 		Target: path.Join(prefix, "/divisions"),
 	}, {
-		Text:   "Packing",
-		Target: path.Join(prefix, "/packing"),
-	}, {
 		Text:   "Regions",
 		Target: path.Join(prefix, "/regions"),
 	}, {
@@ -357,6 +358,9 @@ func (m *Module) NavList(prefix string) []web.NavElement {
 	}}
 	if m.scope != "cloud" {
 		children = append(children, web.NavChild{
+			Text:   "Packing",
+			Target: path.Join(prefix, "/packing"),
+		}, web.NavChild{
 			Text:       "Cloud Import",
 			Target:     path.Join(prefix, "/import-cloud"),
 			Permission: web.Permission{Module: ModuleName, Grant: PermissionAdmin},
@@ -479,7 +483,7 @@ func (m *Module) uiViewListTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort.Slice(divisions, func(i, j int) bool {
-		return divisions[i].Name < divisions[j].Name
+		return divisions[i].ID < divisions[j].ID
 	})
 
 	regions, err := gorm.G[Region](m.db.DB).Find(ctx)
@@ -652,7 +656,7 @@ func (m *Module) uiViewAddForm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sort.Slice(divisions, func(i, j int) bool {
-		return divisions[i].Name < divisions[j].Name
+		return divisions[i].ID < divisions[j].ID
 	})
 
 	regions, err := gorm.G[Region](m.db.DB).Find(r.Context())
@@ -691,7 +695,7 @@ func (m *Module) uiViewEditForm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sort.Slice(divisions, func(i, j int) bool {
-		return divisions[i].Name < divisions[j].Name
+		return divisions[i].ID < divisions[j].ID
 	})
 
 	regions, err := gorm.G[Region](m.db.DB).Find(r.Context())
@@ -759,7 +763,7 @@ func (m *Module) uiViewListDivisions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sort.Slice(divisions, func(i, j int) bool {
-		return divisions[i].Name < divisions[j].Name
+		return divisions[i].ID < divisions[j].ID
 	})
 
 	m.ws.DoTemplate(w, r, "views/team/divisions/list.p2", pongo2.Context{"divisions": divisions})

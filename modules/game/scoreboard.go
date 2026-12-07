@@ -96,7 +96,7 @@ func (m *Module) scoreboardGroups(ctx context.Context, phase GamePhase, division
 		if err != nil {
 			return nil, "", err
 		}
-		sort.Slice(divisions, func(i, j int) bool { return divisions[i].Name < divisions[j].Name })
+		sort.Slice(divisions, func(i, j int) bool { return divisions[i].ID < divisions[j].ID })
 		groups := []scoreboardGroup{}
 		for _, d := range divisions {
 			rows, err := m.scoreboardRankings(ctx, phase.ID, d.Name)
