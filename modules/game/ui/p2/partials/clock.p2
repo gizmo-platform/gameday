@@ -231,6 +231,14 @@
   min-height: 1.5rem;
 }
 
+/* Bulma sets html { overflow-y: scroll }, which draws an empty scrollbar
+   track in OBS browser sources.  The standalone clock is fixed to the
+   viewport and never scrolls, so turn it off (and the margin with it). */
+:root:has(.clock.is-standalone),
+:root:has(.clock.is-standalone) body {
+  overflow: hidden;
+}
+
 /* Display-only (standalone) variant: full-viewport timer with no
    page chrome, for projectors and downstream compositing. */
 .clock.is-standalone {
