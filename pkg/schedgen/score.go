@@ -108,9 +108,11 @@ func (s *Schedule) Score() int {
 		}
 	}
 
-	// Field spread is measured across every field the schedule uses, so
-	// a team that never leaves one field reports its full match count
-	// rather than zero.
+	// Field spread is measured across every field the team could have
+	// played on, so a team that never leaves one field of several it was
+	// free to use reports its full match count rather than zero.  A team
+	// whose division is confined to a single field (a pin) was never free
+	// to leave it, so it is measured against that field alone.
 	fields := make([]int, 0, len(fieldsSeen))
 	for f := range fieldsSeen {
 		fields = append(fields, f)
@@ -149,9 +151,13 @@ func (s *Schedule) Score() int {
 			s.WorstCompetitorDiversity = len(ts[t].OtherTeams)
 		}
 
-		if len(fields) > 1 {
+		teamFields := fields
+		if own, ok := s.TeamFields[t]; ok {
+			teamFields = own
+		}
+		if len(teamFields) > 1 {
 			lo, hi := 0, 0
-			for i, f := range fields {
+			for i, f := range teamFields {
 				n := ts[t].PlayedFields[f]
 				if i == 0 || n < lo {
 					lo = n

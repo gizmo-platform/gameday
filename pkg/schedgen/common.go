@@ -206,6 +206,14 @@ type Schedule struct {
 	// barely ever leaves one field.
 	WorstFieldSpread int
 
+	// TeamFields lists, per team index, the fields that team's division
+	// may play on.  It is set by the division interleaver and read only
+	// by Score: a division confined to one field (a pin) cannot spread
+	// its matches, so measuring it against the fields other divisions use
+	// would call every such team maximally unbalanced.  Nil (flat
+	// schedules, hand-built ones) means every field the schedule uses.
+	TeamFields map[int][]int
+
 	// RoundsDynamic is true when the scheduler ignores Config.Rounds
 	// and computes rounds dynamically (e.g. BIBD).
 	RoundsDynamic bool

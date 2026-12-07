@@ -341,7 +341,15 @@ func interleave(results []divResult, fieldMap map[int][]int, globalCfg Config) *
 		})
 	}
 
+	teamFields := make(map[int][]int)
+	for _, r := range results {
+		for _, team := range r.config.TeamIndices {
+			teamFields[team] = fieldMap[r.config.ID]
+		}
+	}
+
 	interleaved := &Schedule{
+		TeamFields: teamFields,
 		Config: Config{
 			Fields:     globalCfg.Fields,
 			Positions:  globalCfg.Positions,
