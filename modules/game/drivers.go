@@ -29,8 +29,14 @@ import (
 // who was due.  Every scheduled placement
 // uses up a turn whatever its result (a no-show or disqualification
 // still counts), so a printed sheet never goes stale because of a
-// result.  Exhibition phases are practice: they neither show drivers
-// nor advance the rotation.
+// result.
+//
+// Exhibition phases are practice and run a rotation of their own: each
+// starts every team at its first active driver and walks the current
+// active roster in number order (k mod N), ignoring the anchors, which
+// are indexed in competitive placements.  Nothing an Exhibition phase
+// does is counted anywhere else, so the competitive rotation starts
+// at the same driver whether or not a practice round was played.
 
 // driverAssigner answers "which driver is up" for one phase.
 type driverAssigner struct {
@@ -60,13 +66,11 @@ func (a *driverAssigner) driver(teamID uint, k int) *modules.Driver {
 }
 
 // driverAssignerFor builds the assigner for a phase.  It is nil when
-// no module provides rosters, no team has one, the phase is an
-// Exhibition phase, or anything fails along the way (logged): a
-// schedule must never fail to print because of drivers.
+// no module provides rosters, no team has one, or anything fails along
+// the way (logged): a schedule must never fail to print because of
+// drivers.  An Exhibition phase gets its own rotation (see the top of
+// this file): no offsets and no anchors.
 func (m *Module) driverAssignerFor(ctx context.Context, phase GamePhase) *driverAssigner {
-	if phase.Role == RoleExhibition {
-		return nil
-	}
 	provider, ok := modules.GetDriverRoster()
 	if !ok {
 		return nil
@@ -78,6 +82,9 @@ func (m *Module) driverAssignerFor(ctx context.Context, phase GamePhase) *driver
 	}
 	if len(rosters) == 0 {
 		return nil
+	}
+	if phase.Role == RoleExhibition {
+		return &driverAssigner{rosters: rosters, offsets: map[uint]int{}}
 	}
 	anchors, err := provider.RotationAnchors(ctx)
 	if err != nil {

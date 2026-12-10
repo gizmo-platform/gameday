@@ -110,8 +110,8 @@ func TestDriverOffsets(t *testing.T) {
 	}
 
 	withDriverRoster(t, stubRoster{rosters: map[uint][]modules.Driver{a: rosterOf(3, nil)}})
-	if m.driverAssignerFor(ctx, practice) != nil {
-		t.Error("an Exhibition phase must show no drivers")
+	if asg := m.driverAssignerFor(ctx, practice); asg == nil || asg.offsets[a] != 0 {
+		t.Errorf("an Exhibition phase must run its own rotation from #1, got %+v", asg)
 	}
 	asg := m.driverAssignerFor(ctx, semis)
 	if asg == nil {
@@ -127,6 +127,95 @@ func TestDriverOffsets(t *testing.T) {
 	}
 	if d := asg.driver(b, 0); d != nil {
 		t.Errorf("team B has no roster, got driver %+v", d)
+	}
+}
+
+// TestDriverRotationCarriesAcrossPhases verifies a team's rotation
+// picks up in the next phase exactly where the previous one left off:
+// with five drivers, a team whose last Seeding match went to #3 sends
+// #4 to its first Semifinal match, and the rotation keeps going into
+// the Finals.  A Showcase (Exhibition) phase played first runs its own
+// rotation from #1 and does not shift the competitive one.
+func TestDriverRotationCarriesAcrossPhases(t *testing.T) {
+	m, d := newTestModule(t)
+	teams := seedTeams(t, d, 1)
+	a := teams[0].ID
+
+	showcase := createRolePhase(t, d, "showcase", RoleExhibition)
+	seeding := createRolePhase(t, d, "seeding", RoleSeeding)
+	semis := createRolePhase(t, d, "semis", RoleSemifinal)
+	finals := createRolePhase(t, d, "finals", RoleFinal)
+
+	createPlacements(t, d, showcase.ID, a, MatchStateComplete, 1, 4, 7)
+	createPlacements(t, d, seeding.ID, a, MatchStateComplete, 2, 6, 9)
+	createPlacements(t, d, semis.ID, a, MatchStateScheduled, 1, 3, 5)
+	createPlacements(t, d, finals.ID, a, MatchStateScheduled, 1)
+
+	withDriverRoster(t, stubRoster{rosters: map[uint][]modules.Driver{a: rosterOf(5, nil)}})
+	ctx := context.Background()
+
+	cases := []struct {
+		phase GamePhase
+		want  []int
+	}{
+		{showcase, []int{1, 2, 3}},
+		{seeding, []int{1, 2, 3}},
+		{semis, []int{4, 5, 1}},
+		{finals, []int{2}},
+	}
+	for _, c := range cases {
+		asg := m.driverAssignerFor(ctx, c.phase)
+		if asg == nil {
+			t.Fatalf("%s: expected an assigner", c.phase.Name)
+		}
+		for k, want := range c.want {
+			if got := asg.driver(a, k); got == nil || got.Number != want {
+				t.Errorf("%s match %d driver = %+v, want #%d", c.phase.Name, k+1, got, want)
+			}
+		}
+	}
+}
+
+// TestExhibitionRotationIgnoresAnchors verifies a roster change made
+// during the competitive rotation never reaches back into an Exhibition
+// phase: its anchors are indexed in competitive placements, so the
+// Showcase walks the current active roster from its first driver,
+// while the competitive phase still follows the anchor.
+func TestExhibitionRotationIgnoresAnchors(t *testing.T) {
+	m, d := newTestModule(t)
+	teams := seedTeams(t, d, 1)
+	a := teams[0].ID
+
+	showcase := createRolePhase(t, d, "showcase", RoleExhibition)
+	seeding := createRolePhase(t, d, "seeding", RoleSeeding)
+	createPlacements(t, d, showcase.ID, a, MatchStateComplete, 1, 2, 3)
+	createPlacements(t, d, seeding.ID, a, MatchStateScheduled, 1, 2, 3)
+
+	// Driver #2 deactivated before the event, effective from index 0,
+	// with the rotation starting on #3.
+	live := []modules.Driver{rosterOf(3, nil)[0], rosterOf(3, nil)[2]}
+	withDriverRoster(t, stubRoster{
+		rosters: map[uint][]modules.Driver{a: live},
+		anchors: map[uint][]modules.RotationAnchor{a: {{FromIndex: 0, Start: 1, Drivers: live}}},
+	})
+	ctx := context.Background()
+
+	for _, c := range []struct {
+		phase GamePhase
+		want  []int
+	}{
+		{showcase, []int{1, 3, 1}},
+		{seeding, []int{3, 1, 3}},
+	} {
+		asg := m.driverAssignerFor(ctx, c.phase)
+		if asg == nil {
+			t.Fatalf("%s: expected an assigner", c.phase.Name)
+		}
+		for k, want := range c.want {
+			if got := asg.driver(a, k); got == nil || got.Number != want {
+				t.Errorf("%s match %d driver = %+v, want #%d", c.phase.Name, k+1, got, want)
+			}
+		}
 	}
 }
 

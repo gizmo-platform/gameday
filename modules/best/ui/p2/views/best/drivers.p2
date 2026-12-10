@@ -8,7 +8,8 @@
       <h2>Driver Rosters</h2>
       <p>
         Set how many drivers each team brings; a team starts with 5. Drivers take turns in roster order,
-        and the rotation carries on from one phase to the next (exhibition phases do not count).
+        and the rotation carries on from one phase to the next. Exhibition phases run a practice rotation of
+        their own, starting from each team's first driver, that does not count toward the later phases.
         Unnamed drivers show as <em>Driver #N</em>; use Names to give a driver a name.
       </p>
     </div>
