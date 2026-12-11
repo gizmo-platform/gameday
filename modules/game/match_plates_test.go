@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMatchPlateCurrent(t *testing.T) {
@@ -51,7 +52,115 @@ func TestMatchPlateCurrent(t *testing.T) {
 		}
 	})
 
-	t.Run("a partly finished match is current", func(t *testing.T) {
+	t.Run("a match waiting on scorecards gives way to the next", func(t *testing.T) {
+		m, d := newTestModule(t)
+		field := Field{Name: "Field A"}
+		if err := d.Create(&field).Error; err != nil {
+			t.Fatalf("create field: %v", err)
+		}
+		red := createPlatePosition(t, d, "Red", "ec5e5e", "f4a2a2")
+		phase := createPlatePhase(t, d, "Seeding", true)
+		teams := seedTeams(t, d, 3)
+
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[0].ID, 1, 3, red, MatchStateComplete)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[1].ID, 1, 3, red, MatchStateScorable)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[2].ID, 2, 4, red, MatchStateScheduled)
+
+		plate, err := m.matchPlateCurrent(context.Background())
+		if err != nil {
+			t.Fatalf("matchPlateCurrent: %v", err)
+		}
+		if plate == nil || plate.Match != 4 || plate.Round != 2 {
+			t.Fatalf("expected match 4 round 2 (a Scorable match is off the field), got %+v", plate)
+		}
+	})
+
+	t.Run("the running match wins over earlier unscored matches", func(t *testing.T) {
+		// The production case: matches 8 and 9 still carry Scorable
+		// placements while the clock runs match 10 and has queued 11.
+		m, d := newTestModule(t)
+		field := Field{Name: "Field A"}
+		if err := d.Create(&field).Error; err != nil {
+			t.Fatalf("create field: %v", err)
+		}
+		red := createPlatePosition(t, d, "Red", "ec5e5e", "f4a2a2")
+		phase := createPlatePhase(t, d, "Showcase", true)
+		teams := seedTeams(t, d, 6)
+
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[0].ID, 3, 8, red, MatchStateComplete)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[1].ID, 3, 8, red, MatchStateScorable)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[2].ID, 4, 9, red, MatchStateScorable)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[3].ID, 4, 10, red, MatchStateRunning)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[4].ID, 5, 11, red, MatchStateQueued)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[5].ID, 5, 12, red, MatchStateScheduled)
+		seedClockSettingsWithTransitions(t, m, 3*time.Minute, 30*time.Second, true)
+		if err := m.setClockNextMatch(context.Background(), phase.ID, 11); err != nil {
+			t.Fatalf("set next match: %v", err)
+		}
+
+		plate, err := m.matchPlateCurrent(context.Background())
+		if err != nil {
+			t.Fatalf("matchPlateCurrent: %v", err)
+		}
+		if plate == nil || plate.Match != 10 || plate.Round != 4 {
+			t.Fatalf("expected the running match 10 round 4, got %+v", plate)
+		}
+
+		// Once the run ends the plate moves to the clock's next
+		// target, not back to the unscored matches.
+		if err := m.applyClockMatchEnd(context.Background(), phase.ID, 10); err != nil {
+			t.Fatalf("end match: %v", err)
+		}
+		plate, err = m.matchPlateCurrent(context.Background())
+		if err != nil {
+			t.Fatalf("matchPlateCurrent: %v", err)
+		}
+		if plate == nil || plate.Match != 11 {
+			t.Fatalf("expected the queued match 11 between runs, got %+v", plate)
+		}
+	})
+
+	t.Run("between runs the plate follows the next-match pointer", func(t *testing.T) {
+		m, d := newTestModule(t)
+		field := Field{Name: "Field A"}
+		if err := d.Create(&field).Error; err != nil {
+			t.Fatalf("create field: %v", err)
+		}
+		red := createPlatePosition(t, d, "Red", "ec5e5e", "f4a2a2")
+		phase := createPlatePhase(t, d, "Seeding", true)
+		other := createPlatePhase(t, d, "Finals", false)
+		teams := seedTeams(t, d, 3)
+
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[0].ID, 1, 1, red, MatchStateScheduled)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[1].ID, 2, 2, red, MatchStateScheduled)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[2].ID, 3, 3, red, MatchStateScheduled)
+		seedClockSettingsWithTransitions(t, m, 3*time.Minute, 30*time.Second, true)
+
+		// A pointer that belongs to another phase is ignored.
+		if err := m.setClockNextMatch(context.Background(), other.ID, 3); err != nil {
+			t.Fatalf("set next match: %v", err)
+		}
+		plate, err := m.matchPlateCurrent(context.Background())
+		if err != nil {
+			t.Fatalf("matchPlateCurrent: %v", err)
+		}
+		if plate == nil || plate.Match != 1 {
+			t.Fatalf("expected match 1 with a foreign pointer, got %+v", plate)
+		}
+
+		if err := m.setClockNextMatch(context.Background(), phase.ID, 3); err != nil {
+			t.Fatalf("set next match: %v", err)
+		}
+		plate, err = m.matchPlateCurrent(context.Background())
+		if err != nil {
+			t.Fatalf("matchPlateCurrent: %v", err)
+		}
+		if plate == nil || plate.Match != 3 || plate.Round != 3 {
+			t.Fatalf("expected the pointed-at match 3 round 3, got %+v", plate)
+		}
+	})
+
+	t.Run("no match left to play yields nothing", func(t *testing.T) {
 		m, d := newTestModule(t)
 		field := Field{Name: "Field A"}
 		if err := d.Create(&field).Error; err != nil {
@@ -61,15 +170,15 @@ func TestMatchPlateCurrent(t *testing.T) {
 		phase := createPlatePhase(t, d, "Seeding", true)
 		teams := seedTeams(t, d, 2)
 
-		createPlatePlacement(t, d, phase.ID, field.ID, teams[0].ID, 1, 3, red, MatchStateComplete)
-		createPlatePlacement(t, d, phase.ID, field.ID, teams[1].ID, 1, 3, red, MatchStateScorable)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[0].ID, 1, 1, red, MatchStateComplete)
+		createPlatePlacement(t, d, phase.ID, field.ID, teams[1].ID, 1, 2, red, MatchStateScorable)
 
 		plate, err := m.matchPlateCurrent(context.Background())
 		if err != nil {
 			t.Fatalf("matchPlateCurrent: %v", err)
 		}
-		if plate == nil || plate.Match != 3 {
-			t.Fatalf("expected match 3 (Scorable is non-terminal), got %+v", plate)
+		if plate != nil {
+			t.Fatalf("expected no plate once every match has been played, got %+v", plate)
 		}
 	})
 

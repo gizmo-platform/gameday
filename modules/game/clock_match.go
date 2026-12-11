@@ -151,12 +151,17 @@ func (m *Module) applyClockMatchStart(ctx context.Context, phaseID uint, cur, ne
 }
 
 // applyClockMatchEnd performs the match transition for a clock end:
-// the given match goes Scorable.
+// the given match's Running placements go Scorable.  Only Running
+// placements move: a referee may submit a scorecard while the clock
+// is still running, which marks that placement Complete, and the end
+// of the run must not drag it back to Scorable (the score would stay,
+// but the match would read as unfinished on every surface keyed on
+// state).
 func (m *Module) applyClockMatchEnd(ctx context.Context, phaseID uint, match int) error {
-	if _, err := m.setMatchState(ctx, phaseID, match, MatchStateScorable); err != nil {
-		return err
-	}
-	return nil
+	_, err := gorm.G[MatchPlacement](m.db.DB).
+		Where(&MatchPlacement{PhaseID: phaseID, Match: match, State: MatchStateRunning}).
+		Update(ctx, "state", MatchStateScorable)
+	return err
 }
 
 // applyClockMatchCancel performs the match transitions for a clock

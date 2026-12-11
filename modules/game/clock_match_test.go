@@ -361,6 +361,51 @@ func TestClockMatchScorableUntouched(t *testing.T) {
 	requireStates(t, m, phase.ID, 1, MatchStateScorable)
 }
 
+// TestClockMatchEndKeepsScoredPlacements verifies that the end of a
+// run moves only Running placements to Scorable: a placement a referee
+// scored while the clock was still running stays Complete.
+func TestClockMatchEndKeepsScoredPlacements(t *testing.T) {
+	m, _ := newTestModule(t)
+	seedClockSettingsWithTransitions(t, m, time.Hour, 30*time.Second, true)
+	phase := seedPhasePlacements(t, m, []int{1, 2}, MatchStateScheduled)
+
+	if !startClock(t, m) {
+		t.Fatal("start failed")
+	}
+	requireStates(t, m, phase.ID, 1, MatchStateRunning)
+
+	// Score one of match 1's two placements mid-run.
+	scored, err := gorm.G[MatchPlacement](m.db.DB).
+		Where(&MatchPlacement{PhaseID: phase.ID, Match: 1}).
+		First(context.Background())
+	if err != nil {
+		t.Fatalf("find placement: %v", err)
+	}
+	if err := m.db.Model(&MatchPlacement{}).Where("id = ?", scored.ID).
+		Update("state", MatchStateComplete).Error; err != nil {
+		t.Fatalf("complete placement: %v", err)
+	}
+
+	m.clockEndMatchTransition()
+
+	ps, err := gorm.G[MatchPlacement](m.db.DB).
+		Where(&MatchPlacement{PhaseID: phase.ID, Match: 1}).
+		Find(context.Background())
+	if err != nil {
+		t.Fatalf("find placements: %v", err)
+	}
+	for _, p := range ps {
+		want := MatchStateScorable
+		if p.ID == scored.ID {
+			want = MatchStateComplete
+		}
+		if p.State != want {
+			t.Errorf("placement %d state = %v, want %v", p.ID, p.State, want)
+		}
+	}
+	requireStates(t, m, phase.ID, 2, MatchStateQueued)
+}
+
 // TestClockMatchStaleReset verifies that stale Running/Queued
 // placements in other matches are normalized to Scheduled on start.
 func TestClockMatchStaleReset(t *testing.T) {

@@ -27,17 +27,19 @@ type matchPlate struct {
 	Match int
 }
 
-// matchPlateCurrent resolves the current match of the active phase
-// across every field: the lowest match number with at least one
-// non-terminal placement, the same rule fieldPlateCurrentMatch applies
-// per field. A missing active phase or no remaining match is
-// (nil, nil), not an error.
+// matchPlateCurrent resolves the match the plate shows, following the
+// match clock rather than the scorecards: the match with a Running
+// placement in the active phase while a run is on, otherwise the
+// match the clock's next run will act on (the operator's next-match
+// pointer, then the lowest match still Scheduled, Queued or Running;
+// see computeClockTargets).  It deliberately ignores Scorable: a match
+// whose run has ended but whose scorecards are not in yet is no longer
+// the match on the field, and keying on scored state held the plate on
+// an old match while the clock ran later ones.  A missing active phase
+// or no remaining match is (nil, nil), not an error.
 func (m *Module) matchPlateCurrent(ctx context.Context) (*matchPlate, error) {
-	phase, err := gorm.G[GamePhase](m.db.DB).Where("active = true").First(ctx)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
+	phase, err := m.activePhase(ctx)
+	if err != nil || phase == nil {
 		return nil, err
 	}
 
@@ -51,9 +53,31 @@ func (m *Module) matchPlateCurrent(ctx context.Context) (*matchPlate, error) {
 		return placements[i].Match < placements[j].Match
 	})
 
+	match := 0
 	for _, p := range placements {
-		if !p.State.Scored() {
-			return &matchPlate{Phase: phase.Name, Round: p.Round, Match: p.Match}, nil
+		if p.State == MatchStateRunning {
+			match = p.Match
+			break
+		}
+	}
+	if match == 0 {
+		nums, err := m.nonTerminalMatchNumbers(ctx, phase.ID)
+		if err != nil {
+			return nil, err
+		}
+		cs, err := m.clockSettings(ctx)
+		if err != nil && !errors.Is(err, errClockNotConfigured) {
+			return nil, err
+		}
+		match, _ = computeClockTargets(m.clockNextMatchOverride(ctx, cs, phase.ID), nums)
+	}
+	if match == 0 {
+		return nil, nil
+	}
+
+	for _, p := range placements {
+		if p.Match == match {
+			return &matchPlate{Phase: phase.Name, Round: p.Round, Match: match}, nil
 		}
 	}
 	return nil, nil
