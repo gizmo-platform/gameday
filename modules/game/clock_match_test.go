@@ -486,3 +486,73 @@ func TestClockPageTransitionsPanel(t *testing.T) {
 		t.Error("Transitions should be on after checking")
 	}
 }
+
+// TestClockMatchStartKeepsTerminalPlacements verifies that a clock
+// start never drags a placement an operator already finished (for
+// example marked NoShow before its match) back into the cycle: the
+// current match's other placements go Running and the next match's go
+// Queued, but the terminal ones keep their state through the start,
+// the end of the run, and a cancel.
+func TestClockMatchStartKeepsTerminalPlacements(t *testing.T) {
+	m, _ := newTestModule(t)
+	seedClockSettingsWithTransitions(t, m, time.Hour, 30*time.Second, true)
+	phase := seedPhasePlacements(t, m, []int{1, 2, 3}, MatchStateScheduled)
+	ctx := context.Background()
+
+	// Finish one placement of each of matches 1 and 2 ahead of time.
+	terminal := map[uint]MatchState{}
+	for match, state := range map[int]MatchState{1: MatchStateNoShow, 2: MatchStateDisqualified} {
+		p, err := gorm.G[MatchPlacement](m.db.DB).
+			Where(&MatchPlacement{PhaseID: phase.ID, Match: match}).
+			First(ctx)
+		if err != nil {
+			t.Fatalf("find placement: %v", err)
+		}
+		if err := m.db.Model(&MatchPlacement{}).Where("id = ?", p.ID).
+			Update("state", state).Error; err != nil {
+			t.Fatalf("set terminal placement: %v", err)
+		}
+		terminal[p.ID] = state
+	}
+
+	check := func(stage string, want map[int]MatchState) {
+		t.Helper()
+		ps, err := gorm.G[MatchPlacement](m.db.DB).
+			Where(&MatchPlacement{PhaseID: phase.ID}).
+			Find(ctx)
+		if err != nil {
+			t.Fatalf("find placements: %v", err)
+		}
+		for _, p := range ps {
+			w, ok := terminal[p.ID]
+			if !ok {
+				w = want[p.Match]
+			}
+			if p.State != w {
+				t.Errorf("%s: match %d placement %d state = %v, want %v", stage, p.Match, p.ID, p.State, w)
+			}
+		}
+	}
+
+	if !startClock(t, m) {
+		t.Fatal("start failed")
+	}
+	check("start", map[int]MatchState{1: MatchStateRunning, 2: MatchStateQueued, 3: MatchStateScheduled})
+
+	m.clockEndMatchTransition()
+	check("end", map[int]MatchState{1: MatchStateScorable, 2: MatchStateQueued, 3: MatchStateScheduled})
+
+	// Retire the hour-long run so the next start is allowed.
+	if err := m.db.Where("id = ?", ActiveClockID).Delete(&ActiveClock{}).Error; err != nil {
+		t.Fatalf("clear active clock: %v", err)
+	}
+	if !startClock(t, m) {
+		t.Fatal("second start failed")
+	}
+	check("second start", map[int]MatchState{1: MatchStateScorable, 2: MatchStateRunning, 3: MatchStateQueued})
+
+	if !cancelClock(t, m) {
+		t.Fatal("cancel failed")
+	}
+	check("cancel", map[int]MatchState{1: MatchStateScorable, 2: MatchStateScheduled, 3: MatchStateScheduled})
+}

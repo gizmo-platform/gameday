@@ -44,8 +44,9 @@ func (m *Module) activePhase(ctx context.Context) (*GamePhase, error) {
 }
 
 // nonTerminalMatchNumbers returns the sorted list of match numbers in
-// the given phase that still have at least one placement in a
-// non-terminal state (Scheduled, Queued, Running, or Scorable).  Match
+// the given phase that still have at least one placement in a state
+// the clock drives (Scheduled, Queued, or Running; Scorable counts as
+// already run).  Match
 // numbers are assigned chronologically by the schedule generator, so
 // the lowest number is the earliest remaining match.
 func (m *Module) nonTerminalMatchNumbers(ctx context.Context, phaseID uint) ([]int, error) {
@@ -121,18 +122,23 @@ func (m *Module) setPhaseState(ctx context.Context, phaseID uint, from, to Match
 // applyClockMatchStart performs the match transitions for a clock
 // start: the current match goes Running, the following match goes
 // Queued, and any other match left in a stale Running or Queued state
-// (for example by a crashed run) is reset to Scheduled.  Scheduled
-// and Scorable placements are untouched.
+// (for example by a crashed run) is reset to Scheduled.  Only
+// placements in a state the clock drives move: a placement already
+// finished (an operator may mark a team NoShow or Disqualified, or
+// score it, before its match runs) and a Scorable placement keep
+// their state, so the clock never reopens a decided result.
 func (m *Module) applyClockMatchStart(ctx context.Context, phaseID uint, cur, next int) error {
 	return m.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := gorm.G[MatchPlacement](tx).
 			Where(&MatchPlacement{PhaseID: phaseID, Match: cur}).
+			Where("state in (?)", matchTransitionStates).
 			Update(ctx, "state", MatchStateRunning); err != nil {
 			return err
 		}
 		if next > 0 && next != cur {
 			if _, err := gorm.G[MatchPlacement](tx).
 				Where(&MatchPlacement{PhaseID: phaseID, Match: next}).
+				Where("state in (?)", matchTransitionStates).
 				Update(ctx, "state", MatchStateQueued); err != nil {
 				return err
 			}
