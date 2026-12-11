@@ -19,6 +19,10 @@ import (
 type cloudScheduleGroup struct {
 	ContestID uint
 	PhaseID   uint
+	// PhaseName is the pushed name of the phase (empty for pushes
+	// from sites that predate it).  Every placement of one phase in
+	// one contest comes from the same push, so MAX picks the one name.
+	PhaseName string
 	Matches   int
 	Teams     int
 }
@@ -39,7 +43,7 @@ func (m *Module) uiViewCloudSchedules(w http.ResponseWriter, r *http.Request) {
 	contestID := m.ws.StrToUint(r.URL.Query().Get("contest_id"))
 
 	q := m.db.Raw().Model(&CloudMatchPlacement{}).
-		Select("contest_id, phase_id, COUNT(DISTINCT match) AS matches, COUNT(DISTINCT team_id) AS teams")
+		Select("contest_id, phase_id, MAX(phase_name) AS phase_name, COUNT(DISTINCT match) AS matches, COUNT(DISTINCT team_id) AS teams")
 	if contestID != 0 {
 		q = q.Where("contest_id = ?", contestID)
 	}
@@ -63,7 +67,7 @@ func (m *Module) uiViewCloudSchedules(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, cloudScheduleRow{
 			Group:       g,
 			ContestName: contestName(contestNames, g.ContestID),
-			PhaseName:   phaseName(phaseNames, g.PhaseID),
+			PhaseName:   cloudPhaseName(phaseNames, g.PhaseName, g.PhaseID),
 		})
 	}
 
@@ -159,7 +163,7 @@ func (m *Module) uiViewCloudSchedule(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(positionList, func(i, j int) bool { return positionList[i].ID < positionList[j].ID })
 
 	m.ws.DoTemplate(w, r, "views/game/schedule.p2", pongo2.Context{
-		"phase":       GamePhase{ID: phaseID, Name: phaseName(m.cloudPhaseNames(ctx), phaseID)},
+		"phase":       GamePhase{ID: phaseID, Name: cloudPhaseName(m.cloudPhaseNames(ctx), placements[0].PhaseName, phaseID)},
 		"contestName": contestName(m.cloudContestNames(ctx), contestID),
 		"fields":      fieldList,
 		"positions":   positionList,

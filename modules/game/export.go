@@ -22,6 +22,7 @@ type ContestPlacement struct {
 	Round      int                     `json:"round"`
 	Match      int                     `json:"match"`
 	PhaseID    uint                    `json:"phase_id"`
+	PhaseName  string                  `json:"phase_name"`
 	TeamID     uint                    `json:"team_id"`
 	TeamName   string                  `json:"team_name"`
 	FieldID    uint                    `json:"field_id"`
@@ -41,6 +42,7 @@ func (m *Module) ExportContestData(ctx context.Context, contestID uint) ([]Conte
 	placements, err := gorm.G[MatchPlacement](m.db.DB).
 		Preload("Team", nil).
 		Preload("Field", nil).
+		Preload("Phase", nil).
 		Where(&MatchPlacement{ContestID: contestID}).
 		Order("round ASC, match ASC, field_id ASC, position_id ASC").
 		Find(ctx)
@@ -91,6 +93,7 @@ func (m *Module) ExportContestData(ctx context.Context, contestID uint) ([]Conte
 			Round:      p.Round,
 			Match:      p.Match,
 			PhaseID:    p.PhaseID,
+			PhaseName:  p.Phase.Name,
 			TeamID:     p.TeamID,
 			TeamName:   p.Team.Name,
 			FieldID:    p.FieldID,

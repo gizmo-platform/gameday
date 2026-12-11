@@ -123,7 +123,7 @@ func (m *Module) uiViewCloudScorecards(w http.ResponseWriter, r *http.Request) {
 			Placement:   p,
 			StateName:   MatchState(p.State).String(),
 			ContestName: contestName(contestNames, p.ContestID),
-			PhaseName:   phaseName(phaseNames, p.PhaseID),
+			PhaseName:   cloudPhaseName(phaseNames, p.PhaseName, p.PhaseID),
 			Scored:      MatchState(p.State).Scored(),
 		})
 	}
@@ -181,10 +181,13 @@ func (m *Module) uiViewCloudScorecard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	phaseName := fmt.Sprintf("Phase %d", p.PhaseID)
-	if p.PhaseID != 0 {
-		if phase, err := gorm.G[GamePhase](m.db.DB).Where(&GamePhase{ID: p.PhaseID}).First(ctx); err == nil {
-			phaseName = phase.Name
+	phaseName := p.PhaseName
+	if phaseName == "" {
+		phaseName = fmt.Sprintf("Phase %d", p.PhaseID)
+		if p.PhaseID != 0 {
+			if phase, err := gorm.G[GamePhase](m.db.DB).Where(&GamePhase{ID: p.PhaseID}).First(ctx); err == nil {
+				phaseName = phase.Name
+			}
 		}
 	}
 	fieldName := cloudFieldName(p)
@@ -271,6 +274,18 @@ func phaseName(names map[uint]string, id uint) string {
 		return name
 	}
 	return fmt.Sprintf("Phase %d", id)
+}
+
+// cloudPhaseName returns the display name of a pushed placement's
+// phase: the name the site pushed, falling back for a push from an
+// older site to the cloud's own phase of that ID and then to
+// "Phase <id>".  The fallback can mislabel: a site's phase IDs need
+// not match the cloud's game design.
+func cloudPhaseName(names map[uint]string, pushed string, id uint) string {
+	if pushed != "" {
+		return pushed
+	}
+	return phaseName(names, id)
 }
 
 // cloudFieldName returns the display name of a pushed placement's

@@ -524,6 +524,41 @@ func TestCloudScorecardsPhaseColumn(t *testing.T) {
 	}
 }
 
+// TestCloudScorecardsPushedPhaseName verifies the scorecards list and
+// detail page label a placement with the phase name the site pushed,
+// not the cloud's own phase that happens to share its ID.
+func TestCloudScorecardsPushedPhaseName(t *testing.T) {
+	m, d := newTestModule(t)
+	cm := newCloudTestModule(t, d, m.ws, modules.ModuleDeps{"team": m.tm.(modules.Web)})
+	seedScorecardElement(t, d.DB)
+
+	if err := d.Create(&GamePhase{ID: 1, Name: "Seeding", ScoreSummation: "Total", ScheduleType: "OneShot"}).Error; err != nil {
+		t.Fatalf("create phase: %v", err)
+	}
+	p := seedCloudPlacement(t, d.DB, CloudMatchPlacement{
+		ContestID: 1, Round: 0, Match: 1, PhaseID: 1, PhaseName: "Showcase",
+		TeamID: 101, TeamName: "Alpha Robotics",
+		FieldID: 1, PositionID: 1,
+		State: uint(MatchStateComplete), Score: 10,
+	})
+
+	_, body, _ := routerReq(t, cm, nil, http.MethodGet, "/ui/mod/game/scorecards", "")
+	if !strings.Contains(body, "<td>Showcase</td>") {
+		t.Error("scorecards list missing the pushed phase name Showcase")
+	}
+	if strings.Contains(body, "<td>Seeding</td>") {
+		t.Error("scorecards list used the cloud's own phase 1 instead of the pushed name")
+	}
+
+	_, body, _ = routerReq(t, cm, nil, http.MethodGet, fmt.Sprintf("/ui/mod/game/scorecards/%d", p.ID), "")
+	if !strings.Contains(body, "Showcase") {
+		t.Error("scorecard detail missing the pushed phase name Showcase")
+	}
+	if strings.Contains(body, "Seeding") {
+		t.Error("scorecard detail used the cloud's own phase 1 instead of the pushed name")
+	}
+}
+
 // TestCloudScorecardDetailFieldName verifies the detail page shows the
 // field name the site pushed, falling back to "Field <id>" for a push
 // that carried none, rather than the cloud's own Field row (whose IDs

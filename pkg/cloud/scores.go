@@ -28,11 +28,16 @@ type ContestScorecardValue struct {
 // a plain uint because the wire type cannot reference the game
 // module's MatchState enum. FieldName carries the site's name for the
 // field, since fields are created per site and the cloud cannot name
-// them from the ID; it is omitted by older senders.
+// them from the ID; it is omitted by older senders. PhaseName carries
+// the site's name for the phase for the same reason: the phase ID is
+// the site's own, and the cloud's game design may number its phases
+// differently (a site that adds a Showcase ahead of Seeding shifts
+// every later ID). It too is omitted by older senders.
 type ContestPlacement struct {
 	Round      int                     `json:"round"`
 	Match      int                     `json:"match"`
 	PhaseID    uint                    `json:"phase_id"`
+	PhaseName  string                  `json:"phase_name,omitempty"`
 	TeamID     uint                    `json:"team_id"`
 	TeamName   string                  `json:"team_name"`
 	FieldID    uint                    `json:"field_id"`

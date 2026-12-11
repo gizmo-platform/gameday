@@ -195,6 +195,9 @@ func TestPushContestDataEndToEnd(t *testing.T) {
 	if p.FieldName != "Field 1" {
 		t.Errorf("FieldName = %q, want %q", p.FieldName, "Field 1")
 	}
+	if p.PhaseName != "seeding" {
+		t.Errorf("PhaseName = %q, want %q", p.PhaseName, "seeding")
+	}
 	if p.State != uint(MatchStateComplete) {
 		t.Errorf("State = %d, want %d (MatchStateComplete)", p.State, uint(MatchStateComplete))
 	}
@@ -768,5 +771,46 @@ func TestCloudContestScoresDataNoContestTable(t *testing.T) {
 	body := `[{"round":1,"match":1,"phase_id":1,"team_id":1,"team_name":"Team 1","field_id":1,"position_id":1,"state":4,"score":42,"values":[]}]`
 	if code, resp, _ := routerReq(t, cm, syncContext(), http.MethodPost, "/ui/mod/game/cloud/contests/7/scores", body); code != http.StatusOK {
 		t.Fatalf("store without a contests table = %d, want 200: %s", code, resp)
+	}
+}
+
+// TestCloudContestScoresDataPhaseName verifies the cloud endpoint
+// stores the phase name a site pushes, refreshes it on a re-push, and
+// leaves it empty for a push from an older site that sends none.
+func TestCloudContestScoresDataPhaseName(t *testing.T) {
+	m, d := newTestModule(t)
+	cm := newCloudTestModule(t, d, m.ws, modules.ModuleDeps{"team": m.tm.(modules.Web)})
+
+	push := func(body string) {
+		t.Helper()
+		if code, resp, _ := routerReq(t, cm, syncContext(), http.MethodPost, "/ui/mod/game/cloud/contests/7/scores", body); code != http.StatusOK {
+			t.Fatalf("store = %d, want 200: %s", code, resp)
+		}
+	}
+	stored := func() CloudMatchPlacement {
+		t.Helper()
+		var row CloudMatchPlacement
+		if err := d.Model(&CloudMatchPlacement{}).Where("contest_id = ?", 7).First(&row).Error; err != nil {
+			t.Fatalf("find stored placement: %v", err)
+		}
+		return row
+	}
+
+	push(`[{"round":0,"match":1,"phase_id":1,"phase_name":"Showcase","team_id":1,"team_name":"Team 1","field_id":1,"position_id":1,"state":5,"score":42,"values":[]}]`)
+	if got := stored().PhaseName; got != "Showcase" {
+		t.Errorf("stored PhaseName = %q, want Showcase", got)
+	}
+
+	push(`[{"round":0,"match":1,"phase_id":1,"phase_name":"Practice","team_id":1,"team_name":"Team 1","field_id":1,"position_id":1,"state":5,"score":42,"values":[]}]`)
+	if got := stored().PhaseName; got != "Practice" {
+		t.Errorf("re-pushed PhaseName = %q, want Practice", got)
+	}
+	if got := countGameRows(t, d, &CloudMatchPlacement{}); got != 1 {
+		t.Errorf("placements = %d, want 1 (updated in place)", got)
+	}
+
+	push(`[{"round":0,"match":1,"phase_id":1,"team_id":1,"team_name":"Team 1","field_id":1,"position_id":1,"state":5,"score":42,"values":[]}]`)
+	if got := stored().PhaseName; got != "" {
+		t.Errorf("PhaseName after a push without one = %q, want empty", got)
 	}
 }

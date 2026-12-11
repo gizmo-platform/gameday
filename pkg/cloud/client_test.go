@@ -589,3 +589,28 @@ func TestGetContestsRoundTrip(t *testing.T) {
 		t.Errorf("contests[0] = %+v, want %+v", contests[0], want)
 	}
 }
+
+// TestContestPlacementPhaseNameWire verifies the phase name travels as
+// phase_name and is left off the wire when empty, so an older cloud
+// sees exactly the payload it always did.
+func TestContestPlacementPhaseNameWire(t *testing.T) {
+	named, err := json.Marshal(ContestPlacement{PhaseID: 1, PhaseName: "Showcase"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(named), `"phase_name":"Showcase"`) {
+		t.Errorf("payload %s missing phase_name", named)
+	}
+	var back ContestPlacement
+	if err := json.Unmarshal(named, &back); err != nil || back.PhaseName != "Showcase" {
+		t.Errorf("round trip = %+v (%v), want PhaseName Showcase", back, err)
+	}
+
+	unnamed, err := json.Marshal(ContestPlacement{PhaseID: 1})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(unnamed), "phase_name") {
+		t.Errorf("payload %s carries phase_name with no name set", unnamed)
+	}
+}

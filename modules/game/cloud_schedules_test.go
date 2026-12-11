@@ -155,6 +155,38 @@ func TestCloudScheduleDetail(t *testing.T) {
 	}
 }
 
+// TestCloudSchedulesPushedPhaseName verifies the pushed phase name
+// labels a schedule rather than the cloud's own phase of that ID.  The
+// site in this test runs a Showcase as phase 1 and Seeding as phase 2,
+// while the cloud's design numbers Seeding 1: by ID alone the Showcase
+// would read "Seeding" and the Seeding phase would fall back to
+// "Phase 2".  A push without a name (an older site) still falls back
+// to the cloud's lookup.
+func TestCloudSchedulesPushedPhaseName(t *testing.T) {
+	m := newCloudScheduleModule(t)
+	seedContestName(t, m, 7, "Texas BEST")
+	seedPlacements(t, m,
+		CloudMatchPlacement{ContestID: 7, PhaseID: 1, PhaseName: "Showcase", Match: 1, FieldID: 1, PositionID: 1, TeamID: 101, TeamName: "Alpha"},
+		CloudMatchPlacement{ContestID: 7, PhaseID: 2, PhaseName: "Seeding", Match: 1, FieldID: 1, PositionID: 1, TeamID: 101, TeamName: "Alpha"},
+		CloudMatchPlacement{ContestID: 9, PhaseID: 3, Match: 1, FieldID: 1, PositionID: 1, TeamID: 201, TeamName: "Delta"},
+	)
+
+	_, body, _ := routerReq(t, m, nil, http.MethodGet, "/ui/mod/game/schedules", "")
+	assertContains(t, body,
+		"<td>Texas BEST</td>\n          <td>Showcase</td>",
+		"<td>Texas BEST</td>\n          <td>Seeding</td>",
+		"<td>Contest 9</td>\n          <td>Semifinals</td>",
+	)
+	assertNotContains(t, body, "<td>Phase 2</td>")
+
+	_, body, _ = routerReq(t, m, nil, http.MethodGet, "/ui/mod/game/schedules/7/1", "")
+	assertContains(t, body, "Phase Schedule - Showcase")
+	_, body, _ = routerReq(t, m, nil, http.MethodGet, "/ui/mod/game/schedules/7/2", "")
+	assertContains(t, body, "Phase Schedule - Seeding")
+	_, body, _ = routerReq(t, m, nil, http.MethodGet, "/ui/mod/game/schedules/9/3", "")
+	assertContains(t, body, "Phase Schedule - Semifinals")
+}
+
 func TestCloudScheduleDetailMissing(t *testing.T) {
 	m := newCloudScheduleModule(t)
 	_, body, _ := routerReq(t, m, nil, http.MethodGet, "/ui/mod/game/schedules/7/1", "")

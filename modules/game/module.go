@@ -402,6 +402,12 @@ type CloudMatchPlacement struct {
 	PositionID uint `gorm:"uniqueIndex:idx_cloud_placement_key,composite"`
 	State      uint
 	Score      int
+
+	// PhaseName is the site's name for the phase, as pushed.  The
+	// phase ID is the site's own and need not match the cloud's game
+	// design, so the name is what labels the phase on the cloud; it
+	// is empty for pushes from sites that predate it.
+	PhaseName string
 }
 
 // CloudScorecardValue is the cloud-side storage of a single scorecard

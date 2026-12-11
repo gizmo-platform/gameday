@@ -152,6 +152,7 @@ func (m *Module) cloudContestScoresData(w http.ResponseWriter, r *http.Request) 
 				Round:      key.Round,
 				Match:      key.Match,
 				PhaseID:    key.PhaseID,
+				PhaseName:  p.PhaseName,
 				TeamID:     p.TeamID,
 				TeamName:   p.TeamName,
 				FieldID:    key.FieldID,
@@ -169,7 +170,7 @@ func (m *Module) cloudContestScoresData(w http.ResponseWriter, r *http.Request) 
 					{Name: "field_id"},
 					{Name: "position_id"},
 				},
-				DoUpdates: clause.AssignmentColumns([]string{"team_id", "team_name", "field_name", "state", "score"}),
+				DoUpdates: clause.AssignmentColumns([]string{"team_id", "team_name", "field_name", "phase_name", "state", "score"}),
 			}); err != nil {
 				return err
 			}
@@ -244,6 +245,7 @@ func (m *Module) PushContestData(ctx context.Context) error {
 			Round:      p.Round,
 			Match:      p.Match,
 			PhaseID:    p.PhaseID,
+			PhaseName:  p.PhaseName,
 			TeamID:     p.TeamID,
 			TeamName:   p.TeamName,
 			FieldID:    p.FieldID,
